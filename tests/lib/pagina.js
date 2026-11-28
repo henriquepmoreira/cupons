@@ -5,6 +5,9 @@
 // - window.__escritas guarda cada update() que a página manda ao banco: [{ id, patch }].
 // - window.__atrasoBanco (ms) atrasa a resposta de claude.use("db") (simula banco lento).
 // - window.__falhaEscrita = código de erro: os update() falham com esse código ("not_granted", "quota_exceeded"…).
+// - window.__userDocs = { site: {...} }: outros documentos da área privada (data/users/<id>/<doc>); update() deles
+//   vai para window.__escritasUser.
+// - window.__mcp: o que claude.use("mcp") devolve (sem isto, null), ex.: { callTool: async (s, t, i) => ({ payload }) }.
 // - A página é servida em https (a localização do navegador só funciona em contexto seguro).
 // - Para conferir acessibilidade, use a árvore do Chrome (arvoreAcessibilidade) e textContent;
 //   innerText e ariaSnapshot leem o DOM e podem esconder problemas que o TalkBack veria.
@@ -32,15 +35,22 @@ const bancoFalso = `
   window.__escritas = [];
   window.claude = { use: async (k) => {
     if (k === "user") return { isOwner: async () => true, can: async () => true, id: async () => "u_teste" };
+    if (k === "mcp") return window.__mcp || null;
     if (k !== "db") return null;
     if (window.__semBanco) return null;
     if (window.__atrasoBanco) await new Promise((r) => setTimeout(r, window.__atrasoBanco));
     return { collection: (caminho) => (String(caminho).startsWith("data/users/") ? {
       // área privada de quem está logado: só o documento "lugares" (window.__lugares)
-      doc: (id) => ({ onSnapshot: (cb) => {
-        setTimeout(() => cb({ id, exists: !!window.__lugares, data: () => window.__lugares, metadata: { fromCache: false, hasPendingWrites: false } }), 10);
-        return () => {};
-      } }),
+      doc: (id) => {
+        const atual = () => (id === "lugares" ? window.__lugares : window.__userDocs?.[id]) || null;
+        return {
+          onSnapshot: (cb) => {
+            setTimeout(() => cb({ id, exists: !!atual(), data: () => atual(), metadata: { fromCache: false, hasPendingWrites: false } }), 10);
+            return () => {};
+          },
+          update: async (patch) => { (window.__escritasUser ||= []).push({ id, patch }); if (window.__userDocs?.[id]) Object.assign(window.__userDocs[id], patch); },
+        };
+      },
     } : {
       onSnapshot: (cb) => {
         window.__snap = () => cb({ metadata: { fromCache: false }, size: window.__docs.length,
@@ -78,6 +88,7 @@ async function abrirNavegador() {
  * @param {{lugares: object[]}} [o.lugares]  documento data/users/<id>/lugares ("Meus lugares")
  * @param {object} [o.snapshot]   cópia publicada servida como snapshot.json (sem isto, 404)
  * @param {object} [o.regras]     regras.json ({ id: texto }); sem isto, 404
+ * @param {string|Function} [o.init]  script rodado antes da página (window.__mcp, window.__userDocs…)
  * @param {boolean} [o.site]      com a marca do site do Pages (a página registra sw.js, que aqui dá 404)
  * @param {boolean} [o.esperarCartoes]  padrão true
  * @param {boolean} [o.compacta]   abre com a lista compacta, o padrão da página (os testes usam a completa,
@@ -98,6 +109,8 @@ async function abrir(o = {}) {
   let docs = cupons();
   if (o.ajustar) docs = o.ajustar(docs) || docs;
   await pg.addInitScript(`window.__docs = ${JSON.stringify(docs)};window.__atrasoBanco = ${o.atrasoBanco || 0};window.__semBanco = ${!!o.semBanco};window.__lugares = ${JSON.stringify(o.lugares || null)};${bancoFalso}`);
+  // o.init: script que roda antes da página (ex.: window.__mcp e window.__userDocs)
+  if (o.init) await pg.addInitScript(o.init);
   if (o.cache) await pg.addInitScript(`try { if (!sessionStorage.getItem("__cache_ok")) { localStorage.setItem("cupons-em-dobro:cache:v1", ${JSON.stringify(JSON.stringify(o.cache))}); sessionStorage.setItem("__cache_ok", "1"); } } catch (_) {}`);
   const prefs = o.compacta ? o.prefs : { lista: "completa", ...(o.prefs || {}) };
   // só antes da primeira abertura: um recarregar no meio do teste lê o que a página gravou

@@ -85,6 +85,32 @@ class Script(unittest.TestCase):
             self.assertEqual(json.loads(pathlib.Path(writes[0]["file_path"]).read_text()), {"usado": True, "usadoEm": "2026-11-28"})
             self.assertEqual(json.loads(reg.read_text()), {"sincronizadoAte": "2026-11-28T20:00:00.000Z"})
 
+    def test_aba_da_planilha_e_desde(self):
+        with tempfile.TemporaryDirectory() as t:
+            t = pathlib.Path(t)
+            banco = t / "banco" / "cupons"
+            banco.mkdir(parents=True)
+            (banco / "poa--a.json").write_text(json.dumps({"nome": "A", "favorito": False, "usado": False, "usadoEm": None}))
+            (banco / "poa--b.json").write_text(json.dumps({"nome": "B", "favorito": False, "usado": False, "usadoEm": None}))
+            j = json.dumps
+            linhas = {"range": "marcas!A2:E", "values": [
+                # já sincronizada (antes de --desde): não volta a valer, mesmo com a carteira diferente
+                ["2026-11-28T09:00:00.000Z", "poa--b", "B", j(m()), j(m(favorito=True))],
+                ["2026-11-28T19:00:00.000Z", "poa--a", "A", j(m()), j(m(favorito=True))],
+                # a mais recente de cada cupom vale: desfavoritou depois
+                ["2026-11-28T19:05:00.000Z", "poa--a", "A", j(m()), j(m(favorito=True, usado=True, usadoEm="2026-11-28"))],
+                ["x", "quebrada"],
+            ]}
+            (t / "aba.json").write_text(j(linhas))
+            reg = t / "sinc.json"
+            reg.write_text(j({"sincronizadoAte": "2026-11-28T10:00:00.000Z"}))
+            r = subprocess.run([sys.executable, str(SCRIPT), str(t / "aba.json"), "--banco", str(banco), "--registrar", "--registro", str(reg)],
+                               capture_output=True, text=True, check=True)
+            writes = json.loads((t / "banco" / "marcas-do-site" / "writes.json").read_text())
+            self.assertEqual([w["doc_id"] for w in writes], ["poa--a"], r.stdout)
+            self.assertEqual(json.loads(pathlib.Path(writes[0]["file_path"]).read_text()), {"favorito": True, "usado": True, "usadoEm": "2026-11-28"})
+            self.assertEqual(json.loads(reg.read_text())["sincronizadoAte"], "2026-11-28T19:05:00.000Z")
+
     def test_recusa_arquivo_errado(self):
         with tempfile.TemporaryDirectory() as t:
             f = pathlib.Path(t) / "x.json"
