@@ -1,0 +1,136 @@
+// Marcar no site (GitHub Pages): opção "Marcar neste aparelho", marcas guardadas no aparelho,
+// "Enviar marcas" e limpeza pela cópia nova (sincronizadoAte).
+const { test, after } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("fs");
+const { abrir, fechar, cupons, abrirFiltros, fecharFiltros, espera, texto } = require("./lib/pagina");
+
+after(fechar);
+
+const snapshot = (extra = {}) => ({ geradoEm: "2026-11-28", ...extra, cupons: cupons() });
+const marcas = (pg) => pg.evaluate(() => JSON.parse(localStorage.getItem("cupons-em-dobro:site-marcas:v1") || "null"));
+async function liga(pg) {
+  await abrirFiltros(pg);
+  await pg.click("#site-marcar");
+  await espera(pg, 100);
+  await fecharFiltros(pg);
+}
+
+test("site: modo leitura por padrão; ligar libera ♥ e usado, que ficam no aparelho e voltam ao recarregar", async () => {
+  const pg = await abrir({ site: true, semBanco: true, snapshot: snapshot(), data: "2026-11-28T12:00:00" });
+  await abrirFiltros(pg);
+  assert.equal(await pg.$eval("#site-marcar", (b) => b.hidden), false);
+  assert.equal(await pg.getAttribute("#site-marcar", "aria-pressed"), "false");
+  await fecharFiltros(pg);
+  assert.equal(await pg.$eval("#grid .ticket .heart", (b) => b.disabled), true, "desligado: só consulta");
+  assert.ok(await pg.$("#grid .ticket a.carteira"));
+  assert.equal(await pg.$eval("#site-envio", (e) => e.hidden), true);
+
+  await liga(pg);
+  assert.equal(await pg.getAttribute("#site-marcar", "aria-pressed"), "true");
+  assert.match(await texto(pg, "#toast-msg"), /ligado/);
+  const card = pg.locator("#grid .ticket").first();
+  const id = await card.getAttribute("data-id");
+  assert.equal(await card.locator(".heart").isDisabled(), false);
+  assert.equal(await pg.$("#grid .ticket a.carteira"), null, "sem o link para a carteira");
+  const fav0 = await card.locator(".heart").getAttribute("aria-pressed");
+  await card.locator(".heart").click();
+  await espera(pg, 100);
+  assert.notEqual(await card.locator(".heart").getAttribute("aria-pressed"), fav0);
+  const m = await marcas(pg);
+  assert.equal(m.ligado, true);
+  assert.deepEqual(Object.keys(m.marcas), [id]);
+  assert.equal(m.marcas[id].antes.favorito, fav0 === "true");
+  assert.equal(m.marcas[id].depois.favorito, fav0 !== "true");
+  assert.match(await texto(pg, "#site-envio"), /^1 marca deste aparelho ainda não foi para a carteira\. Enviar marcas$/);
+  assert.equal((await pg.evaluate(() => window.__escritas)).length, 0, "nada vai ao banco");
+
+  await pg.reload(); await pg.waitForSelector(".ticket"); await espera(pg, 300);
+  assert.notEqual(await pg.locator(`#grid .ticket[data-id="${id}"] .heart`).getAttribute("aria-pressed"), fav0, "a marca volta por cima da cópia");
+  assert.equal(await pg.$eval("#grid .ticket .heart", (b) => b.disabled), false, "continua ligado");
+
+  // desfazer a marca (favoritar de novo) tira a entrada
+  await pg.locator(`#grid .ticket[data-id="${id}"] .heart`).click();
+  await espera(pg, 100);
+  assert.deepEqual((await marcas(pg)).marcas, {});
+  assert.equal(await pg.$eval("#site-envio", (e) => e.hidden), true);
+  assert.deepEqual(pg.erros, []);
+});
+
+test("site: marcar como usado e Desfazer; Enviar marcas baixa o arquivo para o Claude", async () => {
+  const pg = await abrir({ site: true, semBanco: true, snapshot: snapshot(), data: "2026-11-28T12:00:00" });
+  await liga(pg);
+  const card = pg.locator("#grid .ticket").first();
+  const id = await card.getAttribute("data-id");
+  const nome = await card.locator(".tname").textContent();
+  await card.locator('[data-act="use"]').click();
+  await espera(pg, 100);
+  assert.equal(await pg.$(`#grid .ticket[data-id="${id}"]`), null, "saiu dos disponíveis");
+  await pg.click("#toast-undo");
+  await espera(pg, 100);
+  assert.deepEqual((await marcas(pg)).marcas, {}, "Desfazer tira a marca");
+  await pg.locator(`#grid .ticket[data-id="${id}"] [data-act="use"]`).click();
+  await espera(pg, 100);
+
+  const baixou = pg.waitForEvent("download");
+  await pg.click("#site-enviar");
+  const d = await baixou;
+  assert.match(d.suggestedFilename(), /^marcas-do-site-2026-11-28\.json$/);
+  const arq = JSON.parse(fs.readFileSync(await d.path(), "utf8"));
+  assert.equal(arq.tipo, "cupons-em-dobro/marcas-do-site");
+  assert.equal(arq.versao, 1);
+  assert.equal(arq.copiaDe, "2026-11-28");
+  assert.equal(arq.marcas.length, 1);
+  assert.equal(arq.marcas[0].id, id);
+  assert.equal(arq.marcas[0].nome, nome.replace(", já usado", ""));
+  assert.deepEqual(arq.marcas[0].depois, { favorito: arq.marcas[0].antes.favorito, usado: true, usadoEm: "2026-11-28" });
+  await espera(pg, 100);
+  assert.match(await texto(pg, "#site-envio"), /\(última exportação 28\/11\/26/, "marca continua até a carteira ser atualizada");
+  assert.match(await texto(pg, "#toast-msg"), /baixado/);
+  assert.deepEqual(pg.erros, []);
+});
+
+test("site: a cópia nova com sincronizadoAte tira do aparelho as marcas já levadas à carteira", async () => {
+  const pg = await abrir({ site: true, semBanco: true, snapshot: snapshot(), data: "2026-11-28T12:00:00" });
+  await liga(pg);
+  const [a, b] = await pg.$$eval("#grid .ticket", (t) => t.slice(0, 2).map((x) => x.dataset.id));
+  await pg.locator(`#grid .ticket[data-id="${a}"] .heart`).click();
+  await espera(pg, 50);
+  await pg.locator(`#grid .ticket[data-id="${b}"] .heart`).click();
+  await espera(pg, 50);
+  // a marca de a foi feita antes da exportação sincronizada (11:00); a de b, depois: fica
+  await pg.evaluate(([a, b]) => { const s = JSON.parse(localStorage.getItem("cupons-em-dobro:site-marcas:v1")); s.marcas[a].em = "2026-11-28T10:00:00.000Z"; s.marcas[b].em = "2026-11-28T14:00:00.000Z"; localStorage.setItem("cupons-em-dobro:site-marcas:v1", JSON.stringify(s)); }, [a, b]);
+  await pg.route("https://cupons.test/snapshot.json", (r) => r.fulfill({ contentType: "application/json", body: JSON.stringify(snapshot({ sincronizadoAte: "2026-11-28T11:00:00.000Z" })) }));
+  await pg.reload(); await pg.waitForSelector(".ticket"); await espera(pg, 300);
+  assert.deepEqual(Object.keys((await marcas(pg)).marcas), [b]);
+  assert.match(await texto(pg, "#site-envio"), /^1 marca/);
+  assert.deepEqual(pg.erros, []);
+});
+
+test("artifact: sem a opção de marcar no aparelho (com banco e na cópia sem login)", async () => {
+  const pg = await abrir();
+  assert.equal(await pg.$eval("#site-marcar", (b) => b.hidden), true);
+  await pg.context().close();
+  const pg2 = await abrir({ semBanco: true, snapshot: snapshot() });
+  assert.equal(await pg2.$eval("#site-marcar", (b) => b.hidden), true);
+  assert.equal(await pg2.$eval("#grid .ticket .heart", (b) => b.disabled), true);
+});
+
+test("site: axe sem violações com a opção ligada, o aviso de marcas e o Filtros aberto", async () => {
+  let axe = null;
+  try { axe = fs.readFileSync(require.resolve("axe-core/axe.min.js"), "utf8"); } catch (_) { return; }
+  const pg = await abrir({ site: true, semBanco: true, snapshot: snapshot(), data: "2026-11-28T12:00:00" });
+  await liga(pg);
+  await pg.locator("#grid .ticket .heart").first().click();
+  await espera(pg, 100);
+  const roda = async () => {
+    // o aviso passageiro fica fora dos marcos de propósito (funciona com o Filtros aberto); os outros testes de axe rodam sem ele
+    await pg.evaluate(() => { scrollTo(0, 0); document.getElementById("toast").hidden = true; });
+    if (!(await pg.evaluate(() => !!window.axe))) await pg.addScriptTag({ content: axe });
+    return pg.evaluate(async () => (await window.axe.run(document, { runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"] }))
+      .violations.map((v) => `${v.id}: ${v.nodes.slice(0, 3).map((n) => n.target.join(" ")).join(" | ")}`));
+  };
+  assert.deepEqual(await roda(), []);
+  await abrirFiltros(pg);
+  assert.deepEqual(await roda(), []);
+});

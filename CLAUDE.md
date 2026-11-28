@@ -7,6 +7,7 @@ Antes de qualquer tarefa neste repositório, leia **`TRANSFERENCIA.md` inteiro**
 - Converse em português, de forma direta.
 - O branch padrão é `claude/clever-edison-q4u03f` (não existe `main`): parta dele e confira se há pull request aberto de outra sessão.
 - Banco do artifact: exporte e confira com `scripts/sincronizar.py` antes de gravar; em documentos que já existem use `update`, nunca `set`.
+- Marcas do site: quando o usuário mandar um arquivo `marcas-do-site-*.json`/`.txt`, aplique no banco sem pedir de novo (autorizado em 28/11/2026), pelo `scripts/marcas-do-site.py` (regra 4 do `TRANSFERENCIA.md`). Decisões fixadas pelo dono: o site vence; em conflito de usado, usado vence com a data mais antiga. Avise o que foi aplicado e os conflitos.
 - Privacidade: endereço e coordenadas de "Meus lugares" ficam só na área privada do banco (`data/users/...`), nunca no repositório, na página, na cópia sem login ou no site.
 - Mudou a página ou os dados: rode os testes (`cd tests && npm test`; também rodam no GitHub a cada push e PR), republique o artifact (abaixo) e regenere o site (`scripts/gerar-site.py`).
 - No fim, atualize o `TRANSFERENCIA.md` (situação, pendências e histórico).

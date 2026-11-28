@@ -680,7 +680,9 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
         Compacta
       </button>
+      <button type="button" class="fchip" id="site-marcar" aria-pressed="false" hidden>Marcar neste aparelho</button>
     </div>
+    <p class="fnote" id="site-marcar-nota" hidden>Favoritos e usados marcados no site ficam guardados neste aparelho até você enviar as marcas ao Claude, que as leva à carteira.</p>
   </div>
   <div class="ftabs" role="tablist" aria-label="Grupos de filtros">
     <button type="button" class="ftab" role="tab" id="aba-quando" data-aba="quando" aria-controls="painel-quando" aria-selected="false" tabindex="-1">Quando <span class="badge" hidden></span></button>
@@ -794,6 +796,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
   </section>
   <div class="ativos" id="ativos" role="group" aria-label="Filtros ativos" hidden></div>
   <p class="notice" id="notice" role="status" hidden></p>
+  <p class="notice" id="site-envio" hidden><span id="site-envio-txt"></span> <button type="button" class="linkbtn" id="site-enviar">Enviar marcas</button></p>
   <h2 class="sr-only" id="lista-h">Cupons</h2>
   <div class="grid" id="grid" role="region" aria-labelledby="lista-h" aria-busy="true">
     <div class="ghost"></div><div class="ghost"></div><div class="ghost"></div>
@@ -2083,13 +2086,54 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
   // ficam na carteira do claude.ai, que os cartões e o aviso do topo abrem em outra aba.
   const NO_SITE = !!document.querySelector('meta[name="cupons-site"]');
   const CARTEIRA = "https://claude.ai/artifact/6YpmFkzyRmo1QhkfRksYGc";
-  const siteCopia = () => NO_SITE && state.copiaDe !== null;
+  /* Marcar no site (opção "Marcar neste aparelho", desligada por padrão): favoritos e usados ficam no
+     aparelho, por cima da cópia publicada, com o valor de antes ({ id: { nome, antes, depois, em } }).
+     "Enviar marcas" gera um arquivo que o Claude aplica na carteira ao republicar (scripts/marcas-do-site.py);
+     a cópia nova traz sincronizadoAte, e as marcas de até essa hora saem daqui. */
+  const SITE_KEY = "cupons-em-dobro:site-marcas:v1";
+  const MARCA_CAMPOS = ["favorito", "usado", "usadoEm"];
+  const siteM = { ligado: false, marcas: {}, enviadoEm: null };
+  try { const s = JSON.parse(localStorage.getItem(SITE_KEY) || "null"); if (s && s.marcas && typeof s.marcas === "object") Object.assign(siteM, { ligado: !!s.ligado, marcas: s.marcas, enviadoEm: s.enviadoEm || null }); } catch (_) {}
+  function salvaSite() { try { localStorage.setItem(SITE_KEY, JSON.stringify(siteM)); } catch (_) {} }
+  const marcaDe = (c) => ({ favorito: !!c.favorito, usado: !!c.usado, usadoEm: c.usado ? c.usadoEm || null : null });
+  const mesmaMarca = (a, b) => MARCA_CAMPOS.every((k) => a[k] === b[k]);
+  const siteMarcando = () => NO_SITE && siteM.ligado && state.copiaDe !== null;
+  function aplicaSite(cupons, ate) {
+    const porId = new Map(cupons.map((c) => [c.id, c]));
+    for (const [id, m] of Object.entries(siteM.marcas)) {
+      const c = porId.get(id);
+      if (!c || !m.depois || (ate && m.em <= ate) || mesmaMarca(marcaDe(c), m.depois)) delete siteM.marcas[id];
+      else Object.assign(c, m.depois);
+    }
+    salvaSite();
+  }
+  function marcaSite(c, patch) {
+    const m = siteM.marcas[c.id] || { nome: c.nome, antes: marcaDe(c) };
+    Object.assign(c, patch);
+    m.depois = marcaDe(c); m.em = new Date().toISOString();
+    if (mesmaMarca(m.antes, m.depois)) delete siteM.marcas[c.id]; else siteM.marcas[c.id] = m;
+    salvaSite();
+  }
+  const siteCopia = () => NO_SITE && state.copiaDe !== null && !siteM.ligado;
+  function renderSite() {
+    const pronto = NO_SITE && state.phase === "ready" && state.copiaDe !== null;
+    setHidden($("site-marcar"), !pronto); setHidden($("site-marcar-nota"), !pronto);
+    setAttr($("site-marcar"), "aria-pressed", String(siteM.ligado));
+    const ms = pronto ? Object.values(siteM.marcas) : [];
+    setHidden($("site-envio"), !ms.length);
+    if (!ms.length) return;
+    const velha = ms.map((m) => m.em).sort()[0].slice(0, 10), dias = diasEntre(velha, today());
+    htmlDe($("site-envio-txt")).innerHTML = `${ms.length === 1 ? "1 marca deste aparelho ainda não foi" : `${ms.length} marcas deste aparelho ainda não foram`} para a carteira${siteM.enviadoEm ? ` (última exportação ${dataHtml(siteM.enviadoEm.slice(0, 10))})` : ""}.${dias >= 5 ? ` A mais antiga é de ${dataHtml(velha)}: envie logo, o navegador pode apagar dados de sites pouco usados.` : ""}`;
+  }
   function renderNotice() {
     const el = $("notice");
     let msg = "";
-    if (state.phase === "ready" && siteCopia()) {
+    renderSite();
+    if (state.phase === "ready" && NO_SITE && state.copiaDe !== null) {
       setHidden(el, false);
-      htmlDe(el).innerHTML = `Cópia da carteira${state.copiaDe ? ` de ${dataHtml(state.copiaDe)}` : ""}, só para consulta: favoritos e usados podem ter mudado depois. Para marcar um cupom, <a href="${CARTEIRA}" target="_blank" rel="noopener">abra a carteira no claude.ai<span aria-hidden="true"> ↗</span><span class="sr-only"> (abre em outra aba)</span></a>.`;
+      htmlDe(el).innerHTML = siteM.ligado
+        ? `Cópia da carteira${state.copiaDe ? ` de ${dataHtml(state.copiaDe)}` : ""}. Os favoritos e usados que você marcar ficam neste aparelho até serem enviados ao Claude.`
+        : `Cópia da carteira${state.copiaDe ? ` de ${dataHtml(state.copiaDe)}` : ""}, só para consulta: favoritos e usados podem ter mudado depois. Para marcar um cupom, <a href="${CARTEIRA}" target="_blank" rel="noopener">abra a carteira no claude.ai<span aria-hidden="true"> ↗</span><span class="sr-only"> (abre em outra aba)</span></a> ou ligue "Marcar neste aparelho" em Filtros.`;
       return;
     }
     if (state.phase === "ready" && state.copiaDe !== null) msg = `Cópia da carteira${state.copiaDe ? ` de ${dataHtml(state.copiaDe)}` : ""}, só para consulta. Favoritos e cupons usados podem ter mudado depois. Quem tem acesso à carteira vê a versão atualizada entrando no claude.ai antes de abrir o link.`;
@@ -2670,6 +2714,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
   // escritas feitas na lista guardada antes de o banco responder; vão ao banco assim que ele chegar
   const pendentes = [];
   function write(id, patch) {
+    if (siteMarcando()) { const c = state.cupons.find((x) => x.id === id); if (c) { marcaSite(c, patch); render(); } return; }
     if (state.readOnly || (!col && !state.deCache)) return;
     const c = state.cupons.find((x) => x.id === id);
     const antes = c ? Object.fromEntries(Object.keys(patch).map((k) => [k, c[k] ?? null])) : null;
@@ -2868,9 +2913,10 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
       if (!Array.isArray(data.cupons) || !data.cupons.length) throw new Error("cópia vazia");
       // a lista guardada neste aparelho fica quando é mais nova que a cópia publicada
       if (state.deCache && data.geradoEm && state.deCache > data.geradoEm) throw new Error("guardada é mais nova");
+      if (NO_SITE) aplicaSite(data.cupons, data.sincronizadoAte || null);
       state.cupons = data.cupons;
       state.copiaDe = data.geradoEm || "";
-      state.readOnly = true;
+      state.readOnly = !(NO_SITE && siteM.ligado);
       state.phase = "ready";
       if (typeof data.regras === "string") ocioso(() => carregaRegras(data.regras));
     } catch (_) {
@@ -3071,6 +3117,33 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
   });
   // "Agora, perto": liga Vale agora e a ordem por distância num toque; tocar de novo desliga os dois
   $("compacto-toggle").addEventListener("click", () => { state.compacto = !state.compacto; savePrefs(); render(); });
+  $("site-marcar").addEventListener("click", () => {
+    siteM.ligado = !siteM.ligado; salvaSite();
+    if (state.copiaDe !== null) state.readOnly = !siteM.ligado;
+    if (siteM.ligado) navigator.storage?.persist?.().catch(() => {}); // pede para o navegador não apagar as marcas
+    renderQuieto();
+    toast(siteM.ligado ? "Marcar neste aparelho ligado: favoritos e usados ficam guardados aqui até você enviar as marcas." : "Marcar neste aparelho desligado: o site voltou a ser só para consulta.");
+  });
+  // arquivo para o Claude: pelo menu de compartilhar do celular (o Chrome não compartilha .json: vai como texto) ou baixado
+  $("site-enviar").addEventListener("click", async () => {
+    const em = new Date().toISOString();
+    const txt = JSON.stringify({ tipo: "cupons-em-dobro/marcas-do-site", versao: 1, exportadoEm: em, copiaDe: state.copiaDe,
+      marcas: Object.entries(siteM.marcas).map(([id, m]) => ({ id, nome: m.nome, antes: m.antes, depois: m.depois, em: m.em })) }, null, 1);
+    const nome = `marcas-do-site-${em.slice(0, 10)}`;
+    let compartilhou = false;
+    try {
+      const arq = [new File([txt], `${nome}.json`, { type: "application/json" }), new File([txt], `${nome}.txt`, { type: "text/plain" })].find((f) => navigator.canShare?.({ files: [f] }));
+      if (arq) { await navigator.share({ files: [arq], title: "Marcas do site" }); compartilhou = true; }
+    } catch (e) { if (e?.name === "AbortError") return; }
+    if (!compartilhou) {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([txt], { type: "application/json" })); a.download = `${nome}.json`;
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    }
+    siteM.enviadoEm = em; salvaSite(); render();
+    toast(`${compartilhou ? "Marcas compartilhadas." : `Arquivo ${nome}.json baixado.`} Mande o arquivo ao Claude quando pedir para publicar; as marcas ficam aqui até a carteira ser atualizada.`);
+  });
   // Combina com o que já está escolhido: ex. "Aceita em feriados" e depois "Perto" = os que aceitam em feriados, do
   // mais perto ao mais longe. Só troca a ordem; outro toque volta à ordem padrão e os filtros ficam.
   $("perto-toggle").addEventListener("click", () => {

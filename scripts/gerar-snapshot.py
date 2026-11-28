@@ -22,6 +22,10 @@ página busca em segundo plano. feriados e datasComemorativas ficam mesmo quando
 
 A cópia vem do banco, e não de data/*.json, para levar favoritos e usados marcados
 na página.
+
+Se existir data/site/sincronizado.json ({"sincronizadoAte": "<ISO>"}, gravado por
+scripts/marcas-do-site.py --registrar), a cópia leva "sincronizadoAte": o site apaga do
+aparelho as marcas feitas até essa hora, que já foram levadas à carteira.
 """
 import datetime
 import json
@@ -61,7 +65,11 @@ def main(src: str, out: str) -> None:
     cupons.sort(key=lambda c: (ORDEM.get(c.get("programa"), 9), c.get("ordem") or 999))
     saida = pathlib.Path(out)
     regras = {c["id"]: c["regras"] for c in cupons if c.get("regras")}
-    data = {"geradoEm": datetime.date.today().isoformat(), "regras": "regras.json", "cupons": [enxuto(c) for c in cupons]}
+    data = {"geradoEm": datetime.date.today().isoformat(), "regras": "regras.json"}
+    sinc = RAIZ / "data" / "site" / "sincronizado.json"
+    if sinc.exists():
+        data["sincronizadoAte"] = json.loads(sinc.read_text(encoding="utf-8"))["sincronizadoAte"]
+    data["cupons"] = [enxuto(c) for c in cupons]
     saida.write_text(compacto(data), encoding="utf-8")
     (saida.parent / "regras.json").write_text(compacto(regras), encoding="utf-8")
     geo = json.loads((RAIZ / "data" / "geo.json").read_text(encoding="utf-8"))
