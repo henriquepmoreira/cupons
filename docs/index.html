@@ -203,6 +203,9 @@ h1 .x { color: var(--accent); font-stretch: 100%; font-weight: 700; font-size: .
 .chipbtn.favbtn svg { color: var(--fav); }
 .chipbtn .curto { display: none; }
 .flista-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.site-planilha { display: grid; gap: 5px; font-size: 13px; color: var(--muted); }
+.site-planilha-ctl { display: flex; gap: 6px; }
+.site-planilha input { flex: 1; min-width: 0; height: 40px; padding: 0 10px; border-radius: var(--r-ctl); border: 1px solid var(--line); background: var(--surface); font-size: 16px; }
 .chipbtn .badge {
   min-width: 19px; height: 19px; padding: 0 5px; border-radius: 999px; background: var(--accent); color: var(--accent-ink);
   font-size: 11.5px; display: inline-grid; place-items: center; font-variant-numeric: tabular-nums;
@@ -683,7 +686,11 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
       </button>
       <button type="button" class="fchip" id="site-marcar" aria-pressed="false" hidden>Marcar neste aparelho</button>
     </div>
-    <p class="fnote" id="site-marcar-nota" hidden>Favoritos e usados marcados no site ficam guardados neste aparelho até você enviar as marcas ao Claude, que as leva à carteira.</p>
+    <p class="fnote" id="site-marcar-nota" hidden>Favoritos e usados marcados no site ficam guardados neste aparelho. Com o endereço da planilha, vão para ela na hora e a carteira os aplica ao abrir; sem ele, ficam aqui até você enviar as marcas ao Claude.</p>
+    <div class="site-planilha" id="site-planilha" hidden>
+      <label for="site-url">Endereço da planilha de marcas (Apps Script)</label>
+      <div class="site-planilha-ctl"><input id="site-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec"><button type="button" class="fchip" id="site-url-ok">Salvar</button></div>
+    </div>
   </div>
   <div class="ftabs" role="tablist" aria-label="Grupos de filtros">
     <button type="button" class="ftab" role="tab" id="aba-quando" data-aba="quando" aria-controls="painel-quando" aria-selected="false" tabindex="-1">Quando <span class="badge" hidden></span></button>
@@ -2090,11 +2097,16 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
   /* Marcar no site (opção "Marcar neste aparelho", desligada por padrão): favoritos e usados ficam no
      aparelho, por cima da cópia publicada, com o valor de antes ({ id: { nome, antes, depois, em } }).
      "Enviar marcas" gera um arquivo que o Claude aplica na carteira ao republicar (scripts/marcas-do-site.py);
-     a cópia nova traz sincronizadoAte, e as marcas de até essa hora saem daqui. */
+     a cópia nova traz sincronizadoAte, e as marcas de até essa hora saem daqui.
+     Com o endereço de uma planilha (Apps Script de scripts/site/planilha.gs, guardado só no aparelho), cada
+     marca entra na fila e vai para a planilha na hora; o site lê de lá as marcas dos outros aparelhos, e a
+     carteira (conector Google Sheets) as aplica no banco ao abrir. */
   const SITE_KEY = "cupons-em-dobro:site-marcas:v1";
   const MARCA_CAMPOS = ["favorito", "usado", "usadoEm"];
-  const siteM = { ligado: false, marcas: {}, enviadoEm: null };
-  try { const s = JSON.parse(localStorage.getItem(SITE_KEY) || "null"); if (s && s.marcas && typeof s.marcas === "object") Object.assign(siteM, { ligado: !!s.ligado, marcas: s.marcas, enviadoEm: s.enviadoEm || null }); } catch (_) {}
+  const siteM = { ligado: false, marcas: {}, enviadoEm: null, url: "", fila: [], erro: false, dev: "" };
+  try { const s = JSON.parse(localStorage.getItem(SITE_KEY) || "null"); if (s && s.marcas && typeof s.marcas === "object") Object.assign(siteM, { ligado: !!s.ligado, marcas: s.marcas, enviadoEm: s.enviadoEm || null, url: typeof s.url === "string" ? s.url : "", fila: Array.isArray(s.fila) ? s.fila : [], dev: s.dev || "" }); } catch (_) {}
+  if (!siteM.dev) siteM.dev = Math.random().toString(36).slice(2, 8); // identifica o aparelho na planilha
+  let _sincAte = null; // sincronizadoAte da cópia aberta
   function salvaSite() { try { localStorage.setItem(SITE_KEY, JSON.stringify(siteM)); } catch (_) {} }
   const marcaDe = (c) => ({ favorito: !!c.favorito, usado: !!c.usado, usadoEm: c.usado ? c.usadoEm || null : null });
   const mesmaMarca = (a, b) => MARCA_CAMPOS.every((k) => a[k] === b[k]);
@@ -2113,14 +2125,61 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     Object.assign(c, patch);
     m.depois = marcaDe(c); m.em = new Date().toISOString();
     if (mesmaMarca(m.antes, m.depois)) delete siteM.marcas[c.id]; else siteM.marcas[c.id] = m;
+    // vai à planilha mesmo quando voltou ao valor de antes: os outros aparelhos e a carteira desfazem também
+    if (siteM.url) siteM.fila.push({ em: m.em, id: c.id, nome: c.nome, antes: m.antes, depois: m.depois });
     salvaSite();
+    enviaFila();
+  }
+  const URL_PLANILHA = /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/;
+  let _enviando = false;
+  async function enviaFila() {
+    if (!NO_SITE || !siteM.url || !siteM.fila.length || _enviando) return;
+    _enviando = true;
+    const lote = siteM.fila.slice(0, 50);
+    try {
+      // corpo em texto simples: o navegador não pede licença antes (o Apps Script não responde a OPTIONS)
+      const r = await fetch(siteM.url, { method: "POST", body: JSON.stringify({ marcas: lote, aparelho: siteM.dev }) });
+      const d = await r.json();
+      if (!d || d.ok !== true) throw new Error("recusado");
+      siteM.fila.splice(0, lote.length); siteM.erro = false;
+    } catch (_) { siteM.erro = true; }
+    _enviando = false; salvaSite(); renderQuieto();
+    if (!siteM.erro && siteM.fila.length) enviaFila();
+  }
+  // marcas dos outros aparelhos: a mais recente de cada cupom vale, se for mais nova que a deste
+  async function buscaPlanilha() {
+    if (!NO_SITE || !siteM.url || state.copiaDe === null) return;
+    try {
+      const r = await fetch(`${siteM.url}?desde=${encodeURIComponent(_sincAte || "")}`);
+      const d = await r.json();
+      if (!d || d.ok !== true || !Array.isArray(d.marcas)) throw new Error("resposta inválida");
+      const ult = new Map();
+      for (const m of d.marcas) if (m && typeof m.id === "string" && typeof m.em === "string" && m.depois && (!ult.has(m.id) || m.em > ult.get(m.id).em)) ult.set(m.id, m);
+      let mudou = false;
+      for (const [id, m] of ult) {
+        const loc = siteM.marcas[id], c = state.cupons.find((x) => x.id === id);
+        if (!c || (loc && loc.em >= m.em) || (_sincAte && m.em <= _sincAte)) continue;
+        const dep = marcaDe(m.depois);
+        if (!mesmaMarca(marcaDe(c), dep)) { Object.assign(c, dep); mudou = true; }
+        siteM.marcas[id] = { nome: c.nome, antes: loc ? loc.antes : marcaDe(m.antes || {}), depois: dep, em: m.em, remota: 1 };
+      }
+      siteM.erro = false; salvaSite();
+      if (mudou) renderQuieto();
+    } catch (_) { siteM.erro = true; renderQuieto(); }
   }
   const siteCopia = () => NO_SITE && state.copiaDe !== null && !siteM.ligado;
   function renderSite() {
     const pronto = NO_SITE && state.phase === "ready" && state.copiaDe !== null;
     setHidden($("site-marcar"), !pronto); setHidden($("site-marcar-nota"), !pronto);
+    setHidden($("site-planilha"), !(pronto && siteM.ligado));
     setAttr($("site-marcar"), "aria-pressed", String(siteM.ligado));
-    const ms = pronto ? Object.values(siteM.marcas) : [];
+    if (pronto && siteM.url) { // com a planilha, só o que ainda não chegou lá
+      const n = siteM.fila.length;
+      setHidden($("site-envio"), !n);
+      if (n) htmlDe($("site-envio-txt")).textContent = `${n === 1 ? "1 marca deste aparelho ainda não chegou" : `${n} marcas deste aparelho ainda não chegaram`} à planilha${siteM.erro ? ": sem conexão com ela agora, nova tentativa quando a rede voltar" : ""}.`;
+      return;
+    }
+    const ms = pronto ? Object.values(siteM.marcas).filter((m) => !m.remota) : [];
     setHidden($("site-envio"), !ms.length);
     if (!ms.length) return;
     const velha = ms.map((m) => m.em).sort()[0].slice(0, 10), dias = diasEntre(velha, today());
@@ -2133,7 +2192,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     if (state.phase === "ready" && NO_SITE && state.copiaDe !== null) {
       setHidden(el, false);
       htmlDe(el).innerHTML = siteM.ligado
-        ? `Cópia da carteira${state.copiaDe ? ` de ${dataHtml(state.copiaDe)}` : ""}. Os favoritos e usados que você marcar ficam neste aparelho até serem enviados ao Claude.`
+        ? `Cópia da carteira${state.copiaDe ? ` de ${dataHtml(state.copiaDe)}` : ""}. ${siteM.url ? "Os favoritos e usados que você marcar vão para a planilha na hora, e a carteira os aplica ao abrir." : "Os favoritos e usados que você marcar ficam neste aparelho até serem enviados ao Claude."}`
         : `Cópia da carteira${state.copiaDe ? ` de ${dataHtml(state.copiaDe)}` : ""}, só para consulta: favoritos e usados podem ter mudado depois. Para marcar um cupom, <a href="${CARTEIRA}" target="_blank" rel="noopener">abra a carteira no claude.ai<span aria-hidden="true"> ↗</span><span class="sr-only"> (abre em outra aba)</span></a> ou ligue "Marcar neste aparelho" em Filtros.`;
       return;
     }
@@ -2857,6 +2916,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
       const [owner, can] = await Promise.all([user.isOwner(), user.can("data.write")]);
       if (!owner && can === false) { state.readOnly = true; render(); }
       lerLugares(db, user);
+      if (owner) marcasDaPlanilha(db, user);
     });
     col.onSnapshot((snap) => {
       if (state.deCache && snap.metadata.fromCache && !snap.size) return; // cache vazio da plataforma: fica a lista guardada
@@ -2903,6 +2963,72 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     }, () => { state.lugaresProntos = true; render(); });
   }
 
+  /* Marcas feitas no site, vindas da planilha (conector Google Sheets, só para a dona ou o dono). O endereço
+     da planilha e até onde já foi aplicado ficam em data/users/<id>/site = { planilha, aplicadoAte }, área
+     privada. Mesmas regras do scripts/marcas-do-site.py: o site vence; em conflito de usado, usado vence com
+     a data mais antiga. */
+  function decideSite(b, a, d) {
+    const f = { ...b }, u = (m) => `${m.usado}|${m.usadoEm}`;
+    if (d.favorito !== a.favorito) f.favorito = d.favorito;
+    if (u(d) !== u(a) && u(b) !== u(d)) {
+      if (u(b) === u(a)) { f.usado = d.usado; f.usadoEm = d.usadoEm; }
+      else { const us = [b, d].filter((m) => m.usado); f.usado = us.length > 0; f.usadoEm = us.map((m) => m.usadoEm).filter(Boolean).sort()[0] || null; }
+    }
+    const patch = {};
+    for (const k of MARCA_CAMPOS) if (f[k] !== b[k]) patch[k] = f[k];
+    return Object.keys(patch).length ? patch : null;
+  }
+  let _planilha = null; // { mcp, ref, cfg }
+  async function marcasDaPlanilha(db, user) {
+    let id = null;
+    try { id = typeof user.id === "function" ? await user.id() : null; } catch (_) {}
+    const mcp = id ? await window.claude.use("mcp").catch(() => null) : null;
+    if (!mcp) return;
+    const ref = db.collection(`data/users/${id}`).doc("site");
+    ref.onSnapshot((snap) => {
+      const d = snap.exists ? snap.data() : null;
+      const primeira = !_planilha;
+      _planilha = d && typeof d.planilha === "string" ? { mcp, ref, cfg: d } : null;
+      if (primeira && _planilha) puxaPlanilha();
+    }, () => {});
+    setInterval(() => { if (!document.hidden) puxaPlanilha(); }, 60000);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) puxaPlanilha(); });
+  }
+  let _puxando = false;
+  async function puxaPlanilha() {
+    const p = _planilha;
+    if (!p || _puxando || state.readOnly || state.copiaDe !== null) return;
+    if (!col || state.phase !== "ready" || state.deCache) { setTimeout(puxaPlanilha, 3000); return; } // a lista do banco ainda não chegou
+    _puxando = true;
+    try {
+      const r = await p.mcp.callTool("Google Sheets", "get_values", { spreadsheetId: p.cfg.planilha, range: "marcas!A2:E" }, { cache: false });
+      const linhas = Array.isArray(r?.payload?.values) ? r.payload.values : [];
+      const ate = p.cfg.aplicadoAte || "";
+      const ult = new Map();
+      let maior = ate;
+      for (const [em, id, , a, d] of linhas) {
+        if (typeof em !== "string" || em <= ate || typeof id !== "string") continue;
+        try { const m = { em, antes: marcaDe(JSON.parse(a)), depois: marcaDe(JSON.parse(d)) }; if (em > maior) maior = em; if (!ult.has(id) || em > ult.get(id).em) ult.set(id, m); } catch (_) {}
+      }
+      if (maior === ate) return;
+      let n = 0;
+      silenciarAnuncio = true;
+      try {
+        for (const [id, m] of ult) {
+          const c = state.cupons.find((x) => x.id === id);
+          const patch = c && decideSite(marcaDe(c), m.antes, m.depois);
+          if (patch) { write(id, patch); n++; }
+        }
+      } finally { silenciarAnuncio = false; }
+      await p.ref.update({ aplicadoAte: maior });
+      if (n) toast(n === 1 ? "1 marca feita no site foi aplicada na carteira." : `${n} marcas feitas no site foram aplicadas na carteira.`);
+    } catch (e) {
+      const c = e?.code;
+      if (["needs_reauth", "server_not_connected", "selection_required"].includes(c)) { _planilha = null; toast("Não foi possível ler a planilha de marcas do site: reconecte o Google Sheets em Configurações › Conectores do claude.ai."); }
+      else if (["not_in_manifest", "approval_required", "blocked_by_policy", "not_granted", "capability_disabled", "capability_removed", "consent_required"].includes(c)) _planilha = null; // sem permissão nesta visita: as marcas esperam a próxima
+    } finally { _puxando = false; }
+  }
+
   // Quem abre o link sem estar logado no claude.ai não recebe o banco. Nesse caso a página
   // mostra a cópia publicada junto com ela (snapshot.json, gerada por scripts/gerar-snapshot.py),
   // só para consulta.
@@ -2914,7 +3040,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
       if (!Array.isArray(data.cupons) || !data.cupons.length) throw new Error("cópia vazia");
       // a lista guardada neste aparelho fica quando é mais nova que a cópia publicada
       if (state.deCache && data.geradoEm && state.deCache > data.geradoEm) throw new Error("guardada é mais nova");
-      if (NO_SITE) aplicaSite(data.cupons, data.sincronizadoAte || null);
+      if (NO_SITE) { _sincAte = data.sincronizadoAte || null; aplicaSite(data.cupons, _sincAte); }
       state.cupons = data.cupons;
       state.copiaDe = data.geradoEm || "";
       state.readOnly = !(NO_SITE && siteM.ligado);
@@ -2927,6 +3053,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     }
     state.deCache = null; state.cacheLento = false;
     render();
+    if (NO_SITE && state.copiaDe !== null) { enviaFila(); buscaPlanilha(); }
   }
 
   /* ---------- eventos ---------- */
@@ -3125,6 +3252,26 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     renderQuieto();
     toast(siteM.ligado ? "Marcar neste aparelho ligado: favoritos e usados ficam guardados aqui até você enviar as marcas." : "Marcar neste aparelho desligado: o site voltou a ser só para consulta.");
   });
+  $("site-url").value = siteM.url;
+  function salvaUrl() {
+    const v = $("site-url").value.trim();
+    if (v && !URL_PLANILHA.test(v)) { toast("Endereço inválido: copie o endereço do aplicativo da Web do Apps Script, que termina em /exec."); return; }
+    siteM.url = v; siteM.erro = false;
+    if (!v) siteM.fila = [];
+    salvaSite(); renderQuieto();
+    toast(v ? "Planilha ligada: as marcas deste aparelho vão para ela na hora." : "Planilha desligada: as marcas ficam neste aparelho até serem enviadas ao Claude.");
+    if (v) { // o que já estava marcado aqui também vai
+      for (const [id, m] of Object.entries(siteM.marcas)) if (!m.remota) siteM.fila.push({ em: m.em, id, nome: m.nome, antes: m.antes, depois: m.depois });
+      salvaSite(); enviaFila(); buscaPlanilha();
+    }
+  }
+  $("site-url-ok").addEventListener("click", salvaUrl);
+  $("site-url").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); salvaUrl(); } });
+  if (NO_SITE) {
+    addEventListener("online", enviaFila);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) { enviaFila(); buscaPlanilha(); } });
+    setInterval(() => { if (!document.hidden) { enviaFila(); buscaPlanilha(); } }, 60000);
+  }
   // arquivo para o Claude: pelo menu de compartilhar do celular (o Chrome não compartilha .json: vai como texto) ou baixado
   $("site-enviar").addEventListener("click", async () => {
     const em = new Date().toISOString();
