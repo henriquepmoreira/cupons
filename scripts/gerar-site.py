@@ -14,8 +14,9 @@ Gera:
   docs/regras.json   regras de cada cupom (a página busca em segundo plano)
   docs/.nojekyll     o Pages serve os arquivos sem processar
 
-Fora do claude.ai a página não tem banco: abre a cópia, só para consulta (favoritar e marcar
-como usado continuam no artifact). Em compensação o navegador entrega a localização (GPS),
+Fora do claude.ai a página não tem banco: abre a cópia, só para consulta, a menos que a pessoa
+ligue "Marcar neste aparelho" (as marcas ficam no navegador até irem ao Claude pelo "Enviar
+marcas"; ver scripts/marcas-do-site.py). Em compensação o navegador entrega a localização (GPS),
 porque a página roda num endereço https próprio. "Meus lugares" (área privada do banco) não
 existe aqui, e nada de data/users entra no site.
 
