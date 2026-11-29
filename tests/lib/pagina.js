@@ -97,7 +97,8 @@ async function abrirNavegador() {
  */
 async function abrir(o = {}) {
   const b = await abrirNavegador();
-  const ctx = await b.newContext({
+  // o.contexto: outra aba no mesmo navegador (mesmo localStorage) que uma página já aberta
+  const ctx = o.contexto || await b.newContext({
     viewport: { width: o.largura || 390, height: o.altura || 844 },
     colorScheme: o.tema || "light",
     ...(o.localizacao ? { geolocation: o.localizacao, permissions: ["geolocation"] } : { permissions: [] }),

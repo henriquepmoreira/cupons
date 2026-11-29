@@ -484,3 +484,69 @@ test("estresse: gravar o usado não apaga a hora do favorito que outra carteira 
   assert.deepEqual(Object.keys(patch).sort(), ["emU", "usado", "usadoEm"], "só o usado e a hora dele: emF da outra carteira fica como está");
   assert.deepEqual(pg.erros, []);
 });
+
+test("estresse: duas abas do site no mesmo aparelho: a marca de uma não apaga a da outra (sem planilha)", async () => {
+  const [a, b] = livres();
+  const o = { site: true, semBanco: true, snapshot: snapshot(), init: `if (!sessionStorage.getItem("__ok") && !localStorage.getItem("cupons-em-dobro:site-marcas:v1")) { localStorage.setItem("cupons-em-dobro:site-marcas:v1", '{"ligado":true}'); sessionStorage.setItem("__ok", "1"); }` };
+  const pg = await abrir(o);
+  const pg2 = await abrir({ ...o, contexto: pg.context() });
+  await (await cartao(pg, a)).locator(".heart").click(); await espera(pg, 200);
+  await (await cartao(pg2, b)).locator(".heart").click(); await espera(pg2, 200);
+  assert.equal(await (await cartao(pg2, a)).locator(".heart").getAttribute("aria-pressed"), "true", "a outra aba mostra a marca");
+  await pg.close();
+  await pg2.reload(); await pg2.waitForSelector(".ticket"); await espera(pg2, 300);
+  assert.deepEqual((await estado(pg2)).log.map((l) => l.id).sort(), [a.id, b.id].sort());
+  for (const c of [a, b]) assert.equal(await (await cartao(pg2, c)).locator(".heart").getAttribute("aria-pressed"), "true", c.nome);
+  assert.deepEqual(pg2.erros, []);
+});
+
+test("estresse: duas abas do site, sem rede: as duas marcas chegam à planilha quando a rede volta", async () => {
+  const as = carrega();
+  const [a, b] = livres();
+  let off = true;
+  const o = { site: true, semBanco: true, snapshot: snapshot(), antes: (p) => ligar(p, as, { offline: () => off }) };
+  const pg = await abrir({ ...o, init: comPlanilha() });
+  const pg2 = await abrir({ ...o, contexto: pg.context() });
+  await (await cartao(pg, a)).locator(".heart").click(); await espera(pg, 200);
+  await (await cartao(pg2, b)).locator(".heart").click(); await espera(pg2, 200);
+  await pg.close();
+  off = false;
+  await sincroniza(pg2); await pg2.evaluate(() => dispatchEvent(new Event("online"))); await espera(pg2, 600);
+  assert.deepEqual([...new Set(as.valores().map((l) => l[1]))].sort(), [a.id, b.id].sort());
+  assert.deepEqual((await estado(pg2)).fila, []);
+  assert.deepEqual(pg2.erros, []);
+});
+
+test("estresse: duas abas da carteira com o conector fora do ar: a fila de uma não apaga a da outra", async () => {
+  const as = carrega();
+  const [a, b] = livres();
+  const opc = carteiraCom(as, { planilha: "P", aplicadoAte: "" }, "Object.defineProperty(window, '__falhaAnexo', { get: () => !localStorage.getItem('__depois') });");
+  const pg = await abrir(opc);
+  const pg2 = await abrir({ ...opc, contexto: pg.context() });
+  await espera(pg, 500);
+  await (await cartao(pg, a)).locator(".heart").click(); await espera(pg, 1200);
+  await (await cartao(pg2, b)).locator(".heart").click(); await espera(pg2, 1200);
+  assert.equal(as.valores().length, 0, "o conector falhou");
+  await pg.close();
+  await pg2.evaluate(() => { localStorage.setItem("__depois", "1"); document.dispatchEvent(new Event("visibilitychange")); });
+  await espera(pg2, 1500);
+  assert.deepEqual([...new Set(as.valores().map((l) => l[1]))].sort(), [a.id, b.id].sort());
+  assert.deepEqual(pg2.erros, []);
+});
+
+test("estresse: duas abas do site com cópias diferentes: a aba da cópia velha não desfaz a marca que a nova já traz", async () => {
+  const c = livres()[0];
+  const snap = snapshot();
+  const o = { site: true, semBanco: true, snapshot: snap, init: `if (!localStorage.getItem("cupons-em-dobro:site-marcas:v1")) localStorage.setItem("cupons-em-dobro:site-marcas:v1", '{"ligado":true}');` };
+  const pg = await abrir(o);
+  await (await cartao(pg, c)).locator(".heart").click(); await espera(pg, 200);
+  const em = (await estado(pg)).log[0].em;
+  // publicação: a cópia nova já traz o favorito (e a hora dele); a outra aba abre com ela
+  Object.assign(snap, { geradoEm: "2026-11-29", marcasEm: { [c.id]: { F: em } } });
+  snap.cupons = snap.cupons.map((x) => (x.id === c.id ? { ...x, favorito: true } : x));
+  const pg2 = await abrir({ ...o, contexto: pg.context() });
+  await espera(pg, 500);
+  assert.equal(await (await cartao(pg, c)).locator(".heart").getAttribute("aria-pressed"), "true", "a aba velha continua com o favorito");
+  assert.equal(await (await cartao(pg2, c)).locator(".heart").getAttribute("aria-pressed"), "true");
+  assert.deepEqual([...pg.erros, ...pg2.erros], []);
+});
