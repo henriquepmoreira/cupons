@@ -27,6 +27,10 @@ Se existir data/site/sincronizado.json ({"sincronizadoAte", "marcasEm"}, gravado
 scripts/marcas-do-site.py --registrar), a cópia leva os dois: o site lê da planilha só o que chegou
 depois de sincronizadoAte e, em cada cupom e campo, deixa de pôr por cima da cópia a marca que não for
 mais nova que marcasEm[id][F|U].
+
+Se existir data/site/leitura.json ({"url": "<endereço /exec do planilha-leitura.gs>"}), a cópia leva
+"leitura": o site lê as marcas novas por ele também em aparelhos sem o endereço de escrita. É só leitura
+(o script não tem doPost) e as marcas já são públicas na cópia.
 """
 import datetime
 import json
@@ -73,6 +77,9 @@ def main(src: str, out: str) -> None:
         data["sincronizadoAte"] = reg["sincronizadoAte"]
         if reg.get("marcasEm"):
             data["marcasEm"] = reg["marcasEm"]
+    leitura = RAIZ / "data" / "site" / "leitura.json"
+    if leitura.exists():
+        data["leitura"] = json.loads(leitura.read_text(encoding="utf-8"))["url"]
     data["cupons"] = [enxuto(c) for c in cupons]
     saida.write_text(compacto(data), encoding="utf-8")
     (saida.parent / "regras.json").write_text(compacto(regras), encoding="utf-8")

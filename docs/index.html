@@ -2133,7 +2133,8 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     }
   } catch (_) {}
   if (!siteM.dev) siteM.dev = Math.random().toString(36).slice(2, 8); // identifica o aparelho na planilha
-  let _sincAte = null, _marcasEm = {}; // da cópia aberta
+  let _sincAte = null, _marcasEm = {}, _leitura = ""; // da cópia aberta (_leitura: endereço público, só leitura)
+  const urlLeitura = () => siteM.url || _leitura;
   function salvaSite() { try { localStorage.setItem(SITE_KEY, JSON.stringify(siteM)); } catch (_) {} }
   function registra(l) { for (const g in GRUPOS) if (mudouG(l.antes, l.depois, g)) (siteM.vals[l.id] ||= {})[g] = { v: valorDe(l.depois, g), em: l.em }; }
   const emDe = (id, g) => { const a = _marcasEm[id]?.[g] || "", b = siteM.vals[id]?.[g]?.em || ""; return a > b ? a : b; };
@@ -2190,10 +2191,11 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
   // linhas que chegaram à planilha depois da cópia (desde = sincronizadoAte, pela hora de chegada)
   let _buscando = false;
   async function buscaPlanilha() {
-    if (!NO_SITE || !siteM.url || state.copiaDe === null || _buscando) return;
+    const url = urlLeitura();
+    if (!NO_SITE || !url || state.copiaDe === null || _buscando) return;
     _buscando = true;
     try {
-      const r = await fetch(`${siteM.url}?desde=${encodeURIComponent(_sincAte || "")}`);
+      const r = await fetch(`${url}?desde=${encodeURIComponent(_sincAte || "")}`);
       const d = await r.json();
       if (!d || d.ok !== true || !Array.isArray(d.marcas)) throw new Error("resposta inválida");
       let mudou = false;
@@ -2206,9 +2208,10 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
         if (GRUPOS[g].some((k) => marcaDe(c)[k] !== v[k])) { Object.assign(c, v); mudou = true; }
         (siteM.vals[l.id] ||= {})[g] = { v, em: l.em };
       }
-      siteM.erro = false; salvaSite();
+      if (siteM.url) siteM.erro = false;
+      salvaSite();
       if (mudou) renderQuieto();
-    } catch (_) { siteM.erro = true; renderQuieto(); }
+    } catch (_) { if (siteM.url) { siteM.erro = true; renderQuieto(); } } // só leitura: em silêncio, fica a cópia
     _buscando = false;
   }
   const siteCopia = () => NO_SITE && state.copiaDe !== null && !siteM.ligado;
@@ -2817,15 +2820,19 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
   const queues = new Map();
   // escritas feitas na lista guardada antes de o banco responder; vão ao banco assim que ele chegar
   const pendentes = [];
-  function write(id, patch, semRedesenho) { // semRedesenho: várias gravações seguidas, um render no fim
+  // daPlanilha: gravação que veio da planilha (não volta para ela); semRedesenho: várias seguidas, um render no fim
+  function write(id, patch, semRedesenho, daPlanilha) {
     if (siteMarcando()) { const c = state.cupons.find((x) => x.id === id); if (c) { marcaSite(c, patch); render(); } return; }
     if (state.readOnly || (!col && !state.deCache)) return;
     const c = state.cupons.find((x) => x.id === id);
     const antes = c ? Object.fromEntries(Object.keys(patch).map((k) => [k, c[k] ?? null])) : null;
+    const antesM = c && marcaDe(c);
     if (c) Object.assign(c, patch); // resposta imediata; o onSnapshot confirma
+    // marca feita na carteira: vai também para a planilha de marcas (o site a vê em até um minuto)
+    const linha = c && !daPlanilha && !mesmaMarca(antesM, marcaDe(c)) ? { em: agoraIso(), id, nome: c.nome, antes: antesM, depois: marcaDe(c) } : null;
     if (!semRedesenho) render();
-    if (!col) { pendentes.push([id, patch, antes]); return; }
-    envia(id, patch, antes);
+    if (!col) { pendentes.push([id, patch, antes, linha]); return; }
+    envia(id, patch, antes, linha);
   }
   // Se o banco recusar, a tela volta ao que era (antes, o coração ficava marcado e o cupom "usado" sumia
   // da lista sem ter sido gravado; o leitor de tela ouvia um estado que não existia)
@@ -2834,14 +2841,15 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     if (c) Object.assign(c, antes);
     return c ? ` ${c.nome} ficou como estava.` : "";
   }
-  function envia(id, patch, antes) {
+  function envia(id, patch, antes, linha) {
     const run = async () => {
       try {
         await col.doc(id).update(patch);
+        if (linha) anotaPlanilha(linha); // só depois de o banco aceitar
       } catch (e) {
         if (e && e.code === "unavailable") {
           await new Promise((r) => setTimeout(r, 600 + Math.random() * 900));
-          try { await col.doc(id).update(patch); return; } catch (e2) { e = e2; }
+          try { await col.doc(id).update(patch); if (linha) anotaPlanilha(linha); return; } catch (e2) { e = e2; }
         }
         const ficou = desfazLocal(id, antes);
         if (e && (e.code === "invalid_argument" || e.code === "not_granted")) {
@@ -2953,7 +2961,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     const db = window.claude && window.claude.use ? await window.claude.use("db") : null;
     if (!db) { clearTimeout(slowTimer); carregaCopia("nodb"); return; }
     col = db.collection("cupons");
-    for (const [id, patch, antes] of pendentes.splice(0)) envia(id, patch, antes);
+    for (const [id, patch, antes, linha] of pendentes.splice(0)) envia(id, patch, antes, linha);
     window.claude.use("user").then(async (user) => {
       if (!user) return;
       // can() null = a plataforma não informou: mantém os botões e deixa a escrita decidir
@@ -3012,7 +3020,9 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
      aplicadoAte é a hora de chegada (coluna "recebido") da última linha lida; aplicados = { id: { F|U: em } },
      a hora da marca que vale em cada campo (uma marca mais velha que chegue depois não passa por cima).
      Mesma decisão do scripts/marcas-do-site.py: por campo, a linha mais recente vence; se a carteira mudou o
-     campo para um terceiro valor, o site vence no favorito e, no usado, usado vence com a data mais antiga. */
+     campo para um terceiro valor sem deixar linha, o site vence no favorito e, no usado, usado vence com a data
+     mais antiga. As marcas feitas na carteira vão para a planilha (aparelho "carteira", anotaPlanilha) e guardam
+     a hora em aplicados; ao ler, a carteira pula as próprias linhas (o banco já as tem). */
   function decideGrupo(b, a, d, g) {
     const igual = (x, y) => GRUPOS[g].every((k) => x[k] === y[k]);
     if (igual(b, d)) return null;
@@ -3021,6 +3031,38 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     return igual(b, f) ? null : f;
   }
   let _planilha = null; // { mcp, ref, cfg }
+  let _ultRec = 0; // maior "recebido" visto na planilha (as linhas da carteira vêm depois dele)
+  // junta dois mapas aplicados ({ id: { F|U: em } }), ficando com a hora maior de cada campo
+  function juntaAplic(a, b) {
+    const r = JSON.parse(JSON.stringify(a || {}));
+    for (const [id, gs] of Object.entries(b || {})) for (const [g, em] of Object.entries(gs)) if (em > (r[id]?.[g] || "")) (r[id] ||= {})[g] = em;
+    return r;
+  }
+  const _paraPlanilha = [];
+  let _anotando = false, _anotaTimer = null;
+  function anotaPlanilha(l) { _paraPlanilha.push(l); clearTimeout(_anotaTimer); _anotaTimer = setTimeout(enviaAnotacoes, 800); }
+  async function enviaAnotacoes() {
+    const p = _planilha;
+    if (!p || _anotando || !_paraPlanilha.length) return;
+    _anotando = true;
+    const lote = _paraPlanilha.slice(0, 50);
+    let ok = false;
+    try {
+      // hora de chegada depois de tudo o que já está na planilha (o relógio do computador pode estar atrasado)
+      let t = Math.max(Date.now(), (Date.parse(p.cfg.aplicadoAte || "") || 0) + 1, _ultRec + 1);
+      const valores = lote.map((l) => [l.em, l.id, String(l.nome || ""), JSON.stringify(l.antes), JSON.stringify(l.depois), "carteira", new Date(t++).toISOString()]);
+      _ultRec = t - 1;
+      await p.mcp.callTool("Google Sheets", "append_values", { spreadsheetId: p.cfg.planilha, range: "marcas!A1", values: valores }, { cache: false });
+      _paraPlanilha.splice(0, lote.length); ok = true;
+      // a hora da marca passa a valer no campo: uma marca do site mais velha que chegue depois não passa por cima
+      const novos = {};
+      for (const l of lote) for (const g in GRUPOS) if (mudouG(l.antes, l.depois, g)) (novos[l.id] ||= {})[g] = l.em;
+      p.cfg = { ...p.cfg, aplicados: juntaAplic(p.cfg.aplicados, novos) };
+      await p.ref.update({ aplicados: p.cfg.aplicados });
+    } catch (_) {} // fica na fila: nova tentativa na próxima marca, ao voltar à aba ou em um minuto (repetida não faz mal)
+    _anotando = false;
+    if (ok && _paraPlanilha.length) enviaAnotacoes();
+  }
   async function marcasDaPlanilha(db, user) {
     let id = null;
     try { id = typeof user.id === "function" ? await user.id() : null; } catch (_) {}
@@ -3030,13 +3072,14 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     ref.onSnapshot((snap) => {
       const d = snap.exists ? snap.data() : null;
       const primeira = !_planilha;
-      // a hora de chegada só anda para frente (o snapshot de uma gravação antiga não volta o que já foi lido)
-      if (d && _planilha && (_planilha.cfg.aplicadoAte || "") > (d.aplicadoAte || "")) return;
-      _planilha = d && typeof d.planilha === "string" ? { mcp, ref, cfg: d } : null;
-      if (primeira && _planilha) puxaPlanilha();
+      // só anda para frente: o snapshot de uma gravação antiga não volta o que já foi lido nem as horas por campo
+      const velho = _planilha?.cfg;
+      const cfg = d && velho ? { ...d, aplicadoAte: (velho.aplicadoAte || "") > (d.aplicadoAte || "") ? velho.aplicadoAte : d.aplicadoAte, aplicados: juntaAplic(d.aplicados, velho.aplicados) } : d;
+      _planilha = cfg && typeof cfg.planilha === "string" ? { mcp, ref, cfg } : null;
+      if (primeira && _planilha) { puxaPlanilha(); enviaAnotacoes(); }
     }, () => {});
-    setInterval(() => { if (!document.hidden) puxaPlanilha(); }, 60000);
-    document.addEventListener("visibilitychange", () => { if (!document.hidden) puxaPlanilha(); });
+    setInterval(() => { if (!document.hidden) { puxaPlanilha(); enviaAnotacoes(); } }, 60000);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) { puxaPlanilha(); enviaAnotacoes(); } });
   }
   let _puxando = false;
   async function puxaPlanilha() {
@@ -3050,9 +3093,11 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
       const ate = p.cfg.aplicadoAte || "", aplic = JSON.parse(JSON.stringify(p.cfg.aplicados || {}));
       const linhas = [];
       let maior = ate;
-      for (const [em, id, nome, a, d, , rec] of valores) {
+      for (const [em, id, nome, a, d, aparelho, rec] of valores) {
         const chegou = rec || em; // linhas da versão 74, sem "recebido"
-        if (typeof chegou !== "string" || !(chegou > ate)) continue;
+        if (typeof chegou === "string") { const t = Date.parse(chegou); if (t > _ultRec) _ultRec = t; }
+        if (typeof em === "string") viu(em);
+        if (aparelho === "carteira" || typeof chegou !== "string" || !(chegou > ate)) continue; // as próprias linhas: o banco já tem
         try { const l = linhaDe({ em, id, nome, antes: JSON.parse(a), depois: JSON.parse(d) }); if (l) { linhas.push(l); if (chegou > maior) maior = chegou; } } catch (_) {}
       }
       if (maior === ate) return;
@@ -3065,10 +3110,11 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
         if (f) patches.set(l.id, { ...patches.get(l.id), ...f });
       }
       silenciarAnuncio = true;
-      try { for (const [id, patch] of patches) write(id, patch, true); if (patches.size) render(); } finally { silenciarAnuncio = false; }
+      try { for (const [id, patch] of patches) write(id, patch, true, true); if (patches.size) render(); } finally { silenciarAnuncio = false; }
       const n = patches.size;
-      p.cfg = { ...p.cfg, aplicadoAte: maior, aplicados: aplic }; // antes do snapshot: a próxima leitura não aplica de novo
-      await p.ref.update({ aplicadoAte: maior, aplicados: aplic });
+      // antes do snapshot: a próxima leitura não aplica de novo; junta com o que anotaPlanilha gravou no meio-tempo
+      p.cfg = { ...p.cfg, aplicadoAte: maior > (p.cfg.aplicadoAte || "") ? maior : p.cfg.aplicadoAte, aplicados: juntaAplic(p.cfg.aplicados, aplic) };
+      await p.ref.update({ aplicadoAte: p.cfg.aplicadoAte, aplicados: p.cfg.aplicados });
       if (n) toast(n === 1 ? "1 cupom marcado no site foi atualizado na carteira." : `${n} cupons marcados no site foram atualizados na carteira.`);
     } catch (e) {
       const c = e?.code;
@@ -3088,7 +3134,11 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
       if (!Array.isArray(data.cupons) || !data.cupons.length) throw new Error("cópia vazia");
       // a lista guardada neste aparelho fica quando é mais nova que a cópia publicada
       if (state.deCache && data.geradoEm && state.deCache > data.geradoEm) throw new Error("guardada é mais nova");
-      if (NO_SITE) { _sincAte = data.sincronizadoAte || null; _marcasEm = data.marcasEm && typeof data.marcasEm === "object" ? data.marcasEm : {}; aplicaSite(data.cupons, _marcasEm); }
+      if (NO_SITE) {
+        _sincAte = data.sincronizadoAte || null; _marcasEm = data.marcasEm && typeof data.marcasEm === "object" ? data.marcasEm : {};
+        _leitura = typeof data.leitura === "string" && URL_PLANILHA.test(data.leitura) ? data.leitura : "";
+        aplicaSite(data.cupons, _marcasEm);
+      }
       state.cupons = data.cupons;
       state.copiaDe = data.geradoEm || "";
       state.readOnly = !(NO_SITE && siteM.ligado);

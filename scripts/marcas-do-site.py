@@ -17,6 +17,9 @@ aplicação no banco autorizada no CLAUDE.md):
   - diferente dos dois (a carteira mudou o campo): o site vence no favorito; no usado, usado vence, com a
     data mais antiga.
 
+Linhas com aparelho "carteira" (marcas feitas na própria carteira, que ela anota na planilha) são puladas:
+o banco já as tem e a hora delas já está em aplicados.
+
 Corte: só entram linhas que chegaram depois de --desde (padrão: o maior entre o sincronizadoAte de
 data/site/sincronizado.json e o aplicadoAte da carteira, de --site). Uma marca antiga que chega tarde
 (aparelho sem rede) entra pela hora de chegada e perde para a hora que já vale no campo.
@@ -60,10 +63,10 @@ def mudou(a: dict, d: dict, g: str) -> bool:
     return valor(a, g) != valor(d, g)
 
 
-def linha(em, id_, nome, antes, depois, recebido):
+def linha(em, id_, nome, antes, depois, recebido, aparelho=""):
     if not isinstance(em, str) or not em or not isinstance(id_, str) or not id_:
         return None
-    return {"em": em, "id": id_, "nome": nome, "antes": marca(antes), "depois": marca(depois), "recebido": recebido or em}
+    return {"em": em, "id": id_, "nome": nome, "antes": marca(antes), "depois": marca(depois), "recebido": recebido or em, "aparelho": aparelho}
 
 
 def da_planilha(linhas):
@@ -73,7 +76,7 @@ def da_planilha(linhas):
         if len(l) < 5 or not l[0] or l[0] == "em":
             continue
         try:
-            x = linha(l[0], l[1], l[2], json.loads(l[3]), json.loads(l[4]), l[6] if len(l) > 6 else "")
+            x = linha(l[0], l[1], l[2], json.loads(l[3]), json.loads(l[4]), l[6] if len(l) > 6 else "", l[5] if len(l) > 5 else "")
         except (ValueError, TypeError):
             x = None
         if x:
@@ -151,7 +154,8 @@ def main():
             for g, em in gs.items():
                 if em > aplicados.setdefault(id_, {}).get(g, ""):
                     aplicados[id_][g] = em
-    linhas = [l for l in le_arquivos(a.arquivos) if l["recebido"] > desde]
+    # as linhas que a própria carteira escreveu (aparelho "carteira") já estão no banco, e a hora delas, em aplicados
+    linhas = [l for l in le_arquivos(a.arquivos) if l["recebido"] > desde and l["aparelho"] != "carteira"]
     chegou = max([desde] + [l["recebido"] for l in linhas])
     bancodir = pathlib.Path(a.banco)
     saida = pathlib.Path(a.saida) if a.saida else bancodir.resolve().parent / "marcas-do-site"
