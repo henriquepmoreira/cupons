@@ -56,6 +56,7 @@ test("ao marcar como usado, o aviso diz onde ainda tem", async () => {
   assert.match(await texto(pg, "#toast-msg"), /^Spoleto: marcado como usado\. Ainda tem no Tour Grande Poa e no Canoas em Dobro\.$/);
   const escritas = await pg.evaluate(() => window.__escritas);
   // marcaEm: a hora da marca vai junto (a outra carteira aberta não carimba antes dela)
-  assert.deepEqual(escritas.at(-1), { id: "poa-em-dobro--spoleto", patch: { usado: true, usadoEm: "2026-11-17", marcaEm: { U: escritas.at(-1).patch.marcaEm?.U } } });
-  assert.match(escritas.at(-1).patch.marcaEm.U, /^2026-11-17T/);
+  // emU: a hora da marca vai junto (a outra carteira aberta não carimba antes dela)
+  assert.deepEqual(escritas.at(-1), { id: "poa-em-dobro--spoleto", patch: { usado: true, usadoEm: "2026-11-17", emU: escritas.at(-1).patch.emU } });
+  assert.match(escritas.at(-1).patch.emU, /^2026-11-17T/);
 });
