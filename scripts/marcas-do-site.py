@@ -161,14 +161,21 @@ def main():
     saida = pathlib.Path(a.saida) if a.saida else bancodir.resolve().parent / "marcas-do-site"
     print(f"{len(linhas)} linhas do site que chegaram depois de {desde or 'o começo'}")
     patches, cont = {}, {"aplicar": 0, "igual": 0, "conflito": 0}
-    atual = {}
+    atual, marcaEm = {}, {}
+    # a hora de cada campo gravada no próprio cupom (marca feita na carteira) também vale
+    for f in bancodir.glob("*.json"):
+        for g, em in (json.loads(f.read_text(encoding="utf-8")).get("marcaEm") or {}).items():
+            if isinstance(em, str) and em > aplicados.get(f.stem, {}).get(g, ""):
+                aplicados.setdefault(f.stem, {})[g] = em
     for (id_, g), l in sorted(vencedoras(linhas, aplicados).items(), key=lambda kv: kv[1]["em"]):
         f = bancodir / f"{id_}.json"
         if not f.exists():
             print(f"  {id_}: não existe na carteira (ignorado)")
             continue
         if id_ not in atual:
-            atual[id_] = marca(json.loads(f.read_text(encoding="utf-8")))
+            doc = json.loads(f.read_text(encoding="utf-8"))
+            atual[id_] = marca(doc)
+            marcaEm[id_] = dict(doc.get("marcaEm") or {})
         novo, sit = decide(atual[id_], l["antes"], l["depois"], g)
         aplicados.setdefault(id_, {})[g] = l["em"]
         cont[sit] += 1
@@ -179,7 +186,9 @@ def main():
             else:
                 print(f"  aplicar  {l.get('nome') or id_} [{id_}] {NOME_G[g]}: {valor(atual[id_], g)} -> {novo}")
             atual[id_].update(novo)
+            marcaEm[id_][g] = l["em"]
             patches.setdefault(id_, {}).update(novo)
+            patches[id_]["marcaEm"] = dict(marcaEm[id_])
     print(f"\n{cont['aplicar']} a aplicar, {cont['conflito']} conflitos decididos, {cont['igual']} já iguais na carteira")
     saida.mkdir(parents=True, exist_ok=True)
     for old in saida.glob("*.json"):

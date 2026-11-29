@@ -155,7 +155,7 @@ test("carteira: aplica por campo, decide os conflitos e guarda até onde leu e a
   assert.deepEqual(chamadas[0], { server: "Google Sheets", tool: "get_values", input: { spreadsheetId: "PLANILHA_ID", range: "marcas!A2:G" } });
   const por = {};
   for (const x of await pg.evaluate(() => window.__escritas)) por[x.id] = { ...por[x.id], ...x.patch };
-  assert.deepEqual(por[a.id], { favorito: true, usado: true, usadoEm: "2026-11-28" }, "os dois campos de a");
+  assert.deepEqual(por[a.id], { favorito: true, usado: true, usadoEm: "2026-11-28", marcaEm: { F: "2026-11-28T10:00:00.000Z", U: "2026-11-28T10:01:00.000Z" } }, "os dois campos de a, com a hora de cada um");
   assert.equal(por[b.id], undefined, "b: favoritou e desfavoritou");
   assert.equal(por[c.id], undefined, "c continua usado em 26/11");
   assert.equal(por[d.id], undefined, "d: linha já lida");
@@ -242,6 +242,7 @@ test("estresse: a carteira e o marcas-do-site.py tomam as mesmas decisões (300 
     execFileSync("python3", [path.join(__dirname, "..", "scripts", "marcas-do-site.py"), path.join(t, "aba.json"), "--banco", path.join(t, "banco", "cupons"), "--site", path.join(t, "site.json"), "--registro", path.join(t, "reg.json")], { stdio: "pipe" });
     const py = Object.fromEntries(alvo.map((c) => [c.id, { ...inicio[c.id] }]));
     for (const w of JSON.parse(fs.readFileSync(path.join(t, "banco", "marcas-do-site", "writes.json"), "utf8"))) Object.assign(py[w.doc_id], JSON.parse(fs.readFileSync(w.file_path, "utf8")));
+    for (const id in py) delete py[id].marcaEm; // compara as marcas (a hora de cada campo é conferida em aplicados)
     for (const id in py) if (!py[id].usado) py[id].usadoEm = null;
     assert.deepEqual(js, py, `semente ${semente}`);
     const sitePy = JSON.parse(fs.readFileSync(path.join(t, "banco", "marcas-do-site", "site.json"), "utf8"));
@@ -342,4 +343,55 @@ test("Apps Script de leitura: sem doPost e com a mesma resposta do doGet do plan
   as.anexa([["2026-11-28T11:01:00.000Z", livres()[1].id, "Y", JSON.stringify(N), JSON.stringify({ ...N, usado: true, usadoEm: "2026-11-28" }), "carteira", "2099-01-01T00:00:00.000Z"]]);
   assert.deepEqual(as.leitura({ desde: "" }), as.get({ desde: "" }));
   assert.equal(as.leitura({ desde: as.valores()[0][6] }).marcas.length, 1);
+});
+
+test("estresse: a fila da carteira para a planilha sobrevive a recarregar com o conector fora do ar", async () => {
+  const as = carrega();
+  const c = livres()[0];
+  const opc = carteiraCom(as, { planilha: "P", aplicadoAte: "" }, "window.__falhaAnexo = !sessionStorage.getItem('__depois');");
+  const pg = await abrir(opc);
+  await espera(pg, 500);
+  await (await cartao(pg, c)).locator(".heart").click();
+  await espera(pg, 1500);
+  assert.equal(as.valores().length, 0, "o conector falhou");
+  await pg.evaluate(() => sessionStorage.setItem("__depois", "1"));
+  await pg.reload(); await pg.waitForSelector(".ticket"); await espera(pg, 1500);
+  assert.deepEqual(as.valores().map((l) => [l[1], l[5]]), [[c.id, "carteira"]], "foi depois de recarregar");
+  assert.deepEqual(pg.erros, []);
+});
+
+test("estresse: duas carteiras abertas: a hora da marca vai no cupom (marcaEm) e a outra, com o relógio atrasado, carimba depois dela", async () => {
+  const as = carrega();
+  const c = livres()[0];
+  const futuro = new Date(Date.now() + 3 * 60000).toISOString(); // marca feita na outra carteira, relógio 3 min adiantado
+  const pg = await abrir({
+    ...carteiraCom(as, { planilha: "P", aplicadoAte: "" }, "const __n = Date.now.bind(Date); Date.now = () => __n() - 7 * 60000;"), // e esta, 7 min atrasada
+    ajustar: (docs) => { const d = docs.find((y) => y.id === c.id); d.favorito = true; d.marcaEm = { F: futuro }; },
+  });
+  await espera(pg, 500);
+  await (await cartao(pg, c)).locator(".heart").click(); // desfavorita depois de ver
+  await espera(pg, 1500);
+  const [em, , , antes, depois] = as.valores()[0];
+  assert.equal(JSON.parse(antes).favorito, true);
+  assert.equal(JSON.parse(depois).favorito, false);
+  assert.ok(em > futuro, `${em} vem depois de ${futuro}`);
+  const esc = (await pg.evaluate(() => window.__escritas)).find((x) => x.id === c.id);
+  assert.deepEqual(esc.patch, { favorito: false, marcaEm: { F: em } }, "a hora vai junto no cupom");
+  assert.deepEqual(pg.erros, []);
+});
+
+test("estresse: marca do site mais velha que a hora gravada no cupom não passa por cima (carteira e site)", async () => {
+  const as = carrega();
+  const c = livres()[0];
+  deOutro(as, ["2026-11-28T10:00:00.000Z", c, {}, { favorito: true }]); // chegou agora, mas é das 10:00
+  const ajustar = (docs) => { const d = docs.find((y) => y.id === c.id); d.marcaEm = { F: "2026-11-28T11:00:00.000Z" }; }; // a carteira mexeu às 11:00
+  const pg = await abrir({ ...carteiraCom(as, { planilha: "P", aplicadoAte: "" }), ajustar });
+  await espera(pg, 600);
+  assert.equal((await pg.evaluate(() => window.__escritas)).length, 0);
+  await pg.context().close();
+  const cop = snapshot(); cop.cupons.find((y) => y.id === c.id).marcaEm = { F: "2026-11-28T11:00:00.000Z" };
+  const site = await abrir({ site: true, semBanco: true, snapshot: { ...cop, leitura: URL_LEITURA }, antes: (p) => ligar(p, as) });
+  await espera(site, 300);
+  assert.equal(await (await cartao(site, c)).locator(".heart").getAttribute("aria-pressed"), "false");
+  assert.deepEqual(site.erros, []);
 });
