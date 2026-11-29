@@ -29,7 +29,7 @@ import sys
 
 RAIZ = pathlib.Path(__file__).resolve().parent.parent
 MARCAS = ("favorito", "usado", "usadoEm")
-IGNORAR = {"slug", "programa"}  # o slug vira o id; programa vem do arquivo
+IGNORAR = {"slug", "programa", "marcaEm"}  # o slug vira o id; programa vem do arquivo; marcaEm: hora de cada marca (só no banco)
 
 
 def salva(path, d):

@@ -2824,11 +2824,18 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     if (siteMarcando()) { const c = state.cupons.find((x) => x.id === id); if (c) { marcaSite(c, patch); render(); } return; }
     if (state.readOnly || (!col && !state.deCache)) return;
     const c = state.cupons.find((x) => x.id === id);
-    const antes = c ? Object.fromEntries(Object.keys(patch).map((k) => [k, c[k] ?? null])) : null;
+    const antes = c ? Object.fromEntries([...Object.keys(patch), "marcaEm"].map((k) => [k, c[k] ?? null])) : null;
     const antesM = c && marcaDe(c);
     if (c) Object.assign(c, patch); // resposta imediata; o onSnapshot confirma
-    // marca feita na carteira: vai também para a planilha de marcas (o site a vê em até um minuto)
-    const linha = c && !daPlanilha && !mesmaMarca(antesM, marcaDe(c)) ? { em: agoraIso(), id, nome: c.nome, antes: antesM, depois: marcaDe(c) } : null;
+    // marca feita na carteira: vai também para a planilha de marcas (o site a vê em até um minuto), e a hora de
+    // cada campo vai junto no cupom (marcaEm): outra carteira aberta não carimba um toque antes dela
+    let linha = null;
+    if (c && !daPlanilha && !mesmaMarca(antesM, marcaDe(c))) {
+      linha = { em: agoraIso(), id, nome: c.nome, antes: antesM, depois: marcaDe(c) };
+      const me = { ...(antes.marcaEm || {}) };
+      for (const g in GRUPOS) if (mudouG(linha.antes, linha.depois, g)) me[g] = linha.em;
+      patch = { ...patch, marcaEm: me }; c.marcaEm = me;
+    }
     if (!semRedesenho) render();
     if (!col) { pendentes.push([id, patch, antes, linha]); return; }
     envia(id, patch, antes, linha);
@@ -2881,7 +2888,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); }
     return `${(h >>> 0).toString(36)}.${t.length}`;
   }
-  function semMarcas(c) { const o = enxuto(c); delete o.favorito; delete o.usado; delete o.usadoEm; return o; }
+  function semMarcas(c) { const o = enxuto(c); delete o.favorito; delete o.usado; delete o.usadoEm; delete o.marcaEm; return o; }
   function leCache() {
     try {
       const c = JSON.parse(localStorage.getItem(CACHE_KEY) || "null");
@@ -2894,6 +2901,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
             const v = m.marcas[x.id];
             if (v?.f) x.favorito = true;
             if (v?.u) { x.usado = true; if (v.u !== 1) x.usadoEm = v.u; }
+            if (v?.e) x.marcaEm = v.e;
           }
           if (typeof m.em === "string" && m.em > c.em) c.em = m.em;
         }
@@ -2936,7 +2944,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
         const em = new Date().toISOString(), lista = state.cupons;
         const dados = JSON.stringify(lista.map(semMarcas)), h = hashTxt(dados);
         const marcas = {};
-        for (const c of lista) if (c.favorito || c.usado) marcas[c.id] = { ...(c.favorito ? { f: 1 } : {}), ...(c.usado ? { u: c.usadoEm || 1 } : {}) };
+        for (const c of lista) if (c.favorito || c.usado || c.marcaEm) marcas[c.id] = { ...(c.favorito ? { f: 1 } : {}), ...(c.usado ? { u: c.usadoEm || 1 } : {}), ...(c.marcaEm ? { e: c.marcaEm } : {}) };
         if (h !== _cacheHash) { // dados novos: a lista inteira; senão, só as marcas
           localStorage.setItem(CACHE_KEY, `{"em":${JSON.stringify(em)},"h":${JSON.stringify(h)},"cupons":${dados}}`);
           _cacheHash = h;
@@ -2974,6 +2982,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
       const jaHavia = state.phase === "ready" && state.cupons.length > 0;
       const cartaoFocado = document.activeElement?.closest?.(".ticket")?.dataset.id || null;
       state.cupons = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      for (const c of state.cupons) if (c.marcaEm) for (const g in c.marcaEm) viu(c.marcaEm[g]);
       if (!snap.metadata.fromCache) {
         clearTimeout(slowTimer); state.slow = false; state.phase = "ready";
         state.deCache = null; state.cacheLento = false;
@@ -3037,9 +3046,13 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     for (const [id, gs] of Object.entries(b || {})) for (const [g, em] of Object.entries(gs)) if (em > (r[id]?.[g] || "")) (r[id] ||= {})[g] = em;
     return r;
   }
+  // fila guardada no navegador: recarregar ou fechar a carteira com o conector fora do ar não perde a marca
+  const ANOTA_KEY = "cupons-em-dobro:carteira-para-planilha:v1";
   const _paraPlanilha = [];
+  try { const f = JSON.parse(localStorage.getItem(ANOTA_KEY) || "[]"); if (Array.isArray(f)) _paraPlanilha.push(...f.map(linhaDe).filter(Boolean)); } catch (_) {}
+  const guardaAnotacoes = () => { try { localStorage.setItem(ANOTA_KEY, JSON.stringify(_paraPlanilha)); } catch (_) {} };
   let _anotando = false, _anotaTimer = null;
-  function anotaPlanilha(l) { _paraPlanilha.push(l); clearTimeout(_anotaTimer); _anotaTimer = setTimeout(enviaAnotacoes, 800); }
+  function anotaPlanilha(l) { _paraPlanilha.push(l); guardaAnotacoes(); clearTimeout(_anotaTimer); _anotaTimer = setTimeout(enviaAnotacoes, 800); }
   async function enviaAnotacoes() {
     const p = _planilha;
     if (!p || _anotando || !_paraPlanilha.length) return;
@@ -3052,7 +3065,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
       const valores = lote.map((l) => [l.em, l.id, String(l.nome || ""), JSON.stringify(l.antes), JSON.stringify(l.depois), "carteira", new Date(t++).toISOString()]);
       _ultRec = t - 1;
       await p.mcp.callTool("Google Sheets", "append_values", { spreadsheetId: p.cfg.planilha, range: "marcas!A1", values: valores }, { cache: false });
-      _paraPlanilha.splice(0, lote.length); ok = true;
+      _paraPlanilha.splice(0, lote.length); guardaAnotacoes(); ok = true;
       // a hora da marca passa a valer no campo: uma marca do site mais velha que chegue depois não passa por cima
       const novos = {};
       for (const l of lote) for (const g in GRUPOS) if (mudouG(l.antes, l.depois, g)) (novos[l.id] ||= {})[g] = l.em;
@@ -3100,13 +3113,15 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
         try { const l = linhaDe({ em, id, nome, antes: JSON.parse(a), depois: JSON.parse(d) }); if (l) { linhas.push(l); if (chegou > maior) maior = chegou; } } catch (_) {}
       }
       if (maior === ate) return;
-      const patches = new Map();
-      for (const { l, g } of vencedoras(linhas, (id, gg) => aplic[id]?.[gg])) {
-        const c = state.cupons.find((x) => x.id === l.id);
+      const patches = new Map(), porId = new Map(state.cupons.map((c) => [c.id, c]));
+      // vale a hora maior entre o que já foi lido da planilha e a do próprio cupom (marca feita na carteira)
+      const tEm = (id, gg) => { const a = aplic[id]?.[gg] || "", b = porId.get(id)?.marcaEm?.[gg] || ""; return a > b ? a : b; };
+      for (const { l, g } of vencedoras(linhas, tEm)) {
+        const c = porId.get(l.id);
         if (!c) continue;
         const f = decideGrupo({ ...marcaDe(c), ...patches.get(l.id) }, l.antes, l.depois, g);
         (aplic[l.id] ||= {})[g] = l.em;
-        if (f) patches.set(l.id, { ...patches.get(l.id), ...f });
+        if (f) { const p0 = patches.get(l.id) || {}; patches.set(l.id, { ...p0, ...f, marcaEm: { ...(c.marcaEm || {}), ...p0.marcaEm, [g]: l.em } }); }
       }
       silenciarAnuncio = true;
       try { for (const [id, patch] of patches) write(id, patch, true, true); if (patches.size) render(); } finally { silenciarAnuncio = false; }
@@ -3135,6 +3150,8 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
       if (state.deCache && data.geradoEm && state.deCache > data.geradoEm) throw new Error("guardada é mais nova");
       if (NO_SITE) {
         _sincAte = data.sincronizadoAte || null; _marcasEm = data.marcasEm && typeof data.marcasEm === "object" ? data.marcasEm : {};
+        // a hora de cada campo também vem no próprio cupom (marcaEm, gravado pela carteira)
+        for (const c of data.cupons) if (c.marcaEm) for (const g in c.marcaEm) if (c.marcaEm[g] > (_marcasEm[c.id]?.[g] || "")) (_marcasEm[c.id] ||= {})[g] = c.marcaEm[g];
         _leitura = typeof data.leitura === "string" && URL_PLANILHA.test(data.leitura) ? data.leitura : "";
         aplicaSite(data.cupons, _marcasEm);
       }
