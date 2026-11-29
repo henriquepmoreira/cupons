@@ -161,6 +161,46 @@ class Script(unittest.TestCase):
         self.assertEqual(writes, {"poa--a": {"usado": True, "usadoEm": "2026-11-28", "emU": "2026-11-28T10:00:00.000Z"}}, "aplica: o banco não tem")
         self.assertEqual(self.saida("site.json")["aplicadoAte"], "2026-11-28T10:00:01.000Z", "o documento da carteira não anda para trás")
 
+    def test_linhas_estragadas_a_mao_sao_ignoradas(self):
+        (self.banco / "poa--a.json").write_text(json.dumps({"nome": "A", "favorito": True, "usado": False, "usadoEm": None}))
+        j = json.dumps
+        ok = "2026-11-28T10:00:00.000Z"
+        (self.t / "aba.json").write_text(j({"values": [
+            [ok, "poa--a", "A", j(m()), "5", "mao", ok],  # quebrava o script (AttributeError)
+            [ok, "poa--a", "A", j(m()), "true", "mao", ok],
+            [ok, "poa--a", "A", "[]", j(m()), "mao", ok],
+            ["lixo", "poa--b", "B", j(m()), j(m(favorito=True)), "mao", ok],  # hora "lixo" vencia tudo
+            [ok, "poa--c", "C", j(m()), j(m(favorito=True)), "mao", "lixo"],  # chegada "lixo" virava o corte
+            [ok, "poa--c", "C", j(m()), '{"favorito":"true","usado":false,"usadoEm":null}', "mao", ok],
+            ["2026-11-28T10:00:01Z", "poa--c", "C", j(m()), j(m(favorito=True)), "mao", ok],
+        ]}))
+        r = roda(self.t, self.t / "aba.json", "--banco", self.banco, "--registrar", "--registro", self.reg)
+        self.assertEqual(self.saida("writes.json"), [], r.stdout)
+        self.assertEqual(json.loads(self.reg.read_text())["sincronizadoAte"], "", "nenhuma linha válida: o corte não vira \"lixo\"")
+
+    def test_banco_recuou_depois_da_decisao_da_carteira(self):
+        # a carteira decidiu a marca do site das 10:00 (aplicados e registro) e depois o banco recuou: gravação de
+        # outra carteira, com hora menor (09:59), marcou o usado de novo. A linha já passou do corte de chegada.
+        (self.banco / "poa--a.json").write_text(json.dumps({"nome": "A", "favorito": False, "usado": True, "usadoEm": "2026-11-28", "emU": "2026-11-28T09:59:00.000Z"}))
+        j = json.dumps
+        (self.t / "aba.json").write_text(j({"values": [
+            ["2026-11-28T10:00:00.000Z", "poa--a", "A", j(m(usado=True, usadoEm="2026-11-28")), j(m()), "ab", "2026-11-28T10:00:01.000Z"]]}))
+        self.reg.write_text(j({"sincronizadoAte": "2026-11-28T10:00:01.000Z", "marcasEm": {"poa--a": {"U": "2026-11-28T10:00:00.000Z"}}}))
+        (self.t / "site.json").write_text(j({"planilha": "P", "aplicadoAte": "2026-11-28T10:00:01.000Z", "aplicados": {"poa--a": {"U": "2026-11-28T10:00:00.000Z"}}}))
+        roda(self.t, self.t / "aba.json", "--banco", self.banco, "--site", self.t / "site.json", "--registro", self.reg)
+        writes = {w["doc_id"]: json.loads(pathlib.Path(w["file_path"]).read_text()) for w in self.saida("writes.json")}
+        self.assertEqual(writes, {"poa--a": {"usado": False, "usadoEm": None, "emU": "2026-11-28T10:00:00.000Z"}})
+
+    def test_empate_de_hora_entre_carteiras(self):
+        (self.banco / "poa--a.json").write_text(json.dumps({"nome": "A", "favorito": False, "usado": False, "usadoEm": None, "emU": "2026-11-28T10:00:00.000Z"}))
+        j = json.dumps
+        em = "2026-11-28T10:00:00.000Z"
+        u = m(usado=True, usadoEm="2026-11-28")
+        (self.t / "aba.json").write_text(j({"values": [[em, "poa--a", "A", j(m()), j(u), "carteira", em], [em, "poa--a", "A", j(u), j(m()), "carteira", em]]}))
+        roda(self.t, self.t / "aba.json", "--banco", self.banco, "--registro", self.reg)
+        writes = {w["doc_id"]: json.loads(pathlib.Path(w["file_path"]).read_text()) for w in self.saida("writes.json")}
+        self.assertEqual(writes, {"poa--a": {"usado": True, "usadoEm": "2026-11-28", "emU": em}}, "mesmo desempate da página")
+
     def test_arquivo_do_enviar_marcas_versoes_1_e_2(self):
         v2 = {"tipo": "cupons-em-dobro/marcas-do-site", "versao": 2, "exportadoEm": "2026-11-28T20:00:00.000Z", "copiaDe": "2026-11-28",
               "marcas": [{"em": "2026-11-28T19:00:00.000Z", "id": "poa--a", "nome": "A", "antes": m(), "depois": m(favorito=True)},

@@ -22,13 +22,13 @@ decisão acima: o banco já as tem. Servem para conferir o banco (como a carteir
 campo, a hora no cupom (emF/emU) é menor que a da linha mais nova de uma carteira, o banco ficou para trás (duas
 carteiras gravando juntas) e a marca dessa linha é aplicada.
 
-Corte: só entram linhas que chegaram depois de --desde (padrão: o sincronizadoAte de data/site/sincronizado.json,
-o que este script já levou à cópia). A hora que já vale em cada campo vem do banco exportado (emF/emU no cupom) e
-do registro, nunca do "aplicados" da carteira (--site): a carteira o grava logo que pede a gravação ao banco, e a
-exportação pode pegar o banco antes de ela chegar (a cópia saía com o valor velho dizendo que já tinha o novo, e os
-aparelhos do site descartavam a marca). As linhas que a carteira já aplicou dão "igual"; um conflito que ela já
-decidiu é decidido do mesmo jeito. Uma marca antiga que chega tarde (aparelho sem rede) entra pela hora de chegada
-e perde para a hora que já vale no campo.
+Decisão contra o banco exportado como ele está: valem as linhas mais novas que a hora no cupom (emF/emU). As
+horas já decididas (registro e o "aplicados" da carteira, --site) só barram linhas MAIS VELHAS que elas; a mesma
+linha é decidida de novo, porque a carteira anota antes de o banco confirmar e o banco pode ter recuado depois
+(gravação concorrente de outra carteira com hora menor). Sem mudança, dá "igual". Mesma hora: vence o maior valor
+no texto (chave). As linhas da planilha entram todas (ela é lida inteira); as dos arquivos do "Enviar marcas", só as
+que chegaram depois de --desde (padrão: o sincronizadoAte de data/site/sincronizado.json). Linhas fora das regras
+do Apps Script (editadas à mão: sim/não em texto, hora em outro formato, JSON quebrado) são ignoradas.
 
 Uso:
   1. Exporte o banco (ArtifactData list, collection "cupons", query {"limit": 1000}, out_dir <pasta>) e o
@@ -46,6 +46,7 @@ Uso:
 import argparse
 import json
 import pathlib
+import re
 import sys
 
 RAIZ = pathlib.Path(__file__).resolve().parent.parent
@@ -69,8 +70,25 @@ def mudou(a: dict, d: dict, g: str) -> bool:
     return valor(a, g) != valor(d, g)
 
 
+# as mesmas regras da página (linhaDe) e do Apps Script ao gravar: a planilha pode ser editada à mão, e uma célula
+# "5" valia como "sem marca", uma hora "lixo" (maior que qualquer data no texto) vencia tudo e virava o corte
+ISO_MS = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z")
+DIA = re.compile(r"\d{4}-\d\d-\d\d")
+
+
+def iso_ok(t) -> bool:
+    return isinstance(t, str) and ISO_MS.fullmatch(t) is not None
+
+
+def marca_ok(m) -> bool:
+    return (isinstance(m, dict) and isinstance(m.get("favorito"), bool) and isinstance(m.get("usado"), bool)
+            and "usadoEm" in m and (m["usadoEm"] is None or (isinstance(m["usadoEm"], str) and DIA.fullmatch(m["usadoEm"]) is not None)))
+
+
 def linha(em, id_, nome, antes, depois, recebido, aparelho=""):
-    if not isinstance(em, str) or not em or not isinstance(id_, str) or not id_:
+    if not iso_ok(em) or not isinstance(id_, str) or not id_ or not marca_ok(antes) or not marca_ok(depois):
+        return None
+    if recebido and not iso_ok(recebido):  # chegada estragada: a linha não conta (vazia: linhas da versão 74)
         return None
     return {"em": em, "id": id_, "nome": nome, "antes": marca(antes), "depois": marca(depois), "recebido": recebido or em, "aparelho": aparelho}
 
@@ -86,6 +104,7 @@ def da_planilha(linhas):
         except (ValueError, TypeError):
             x = None
         if x:
+            x["planilha"] = True
             out.append(x)
         else:
             print(f"  linha ignorada (inválida): {l[:2]}")
@@ -108,6 +127,11 @@ def le_arquivos(caminhos):
     return linhas
 
 
+def chave(m: dict, g: str) -> str:
+    """o mesmo texto que JSON.stringify(valorDe(m, g)) na página"""
+    return json.dumps(valor(m, g), ensure_ascii=False, separators=(",", ":"))
+
+
 def vencedoras(linhas, aplicados):
     """{(id, g): linha} com a linha mais recente que mudou o campo e é mais nova que aplicados[id][g]"""
     v = {}
@@ -116,7 +140,8 @@ def vencedoras(linhas, aplicados):
             if not mudou(l["antes"], l["depois"], g) or l["em"] <= aplicados.get(l["id"], {}).get(g, ""):
                 continue
             o = v.get((l["id"], g))
-            if o is None or l["em"] >= o["em"]:
+            # mesma hora (duas carteiras): vence o maior valor no texto, como em cupons.html (chaveV)
+            if o is None or l["em"] > o["em"] or (l["em"] == o["em"] and chave(l["depois"], g) > chave(o["depois"], g)):
                 v[(l["id"], g)] = l
     return v
 
@@ -154,57 +179,64 @@ def main():
     site = le_json(a.site) if a.site else {}
     site = site.get("data", site)  # a exportação do ArtifactData pode vir com o documento em "data"
     desde = a.desde if a.desde is not None else reg.get("sincronizadoAte", "")
-    aplicados = {}
-    for fonte in (reg.get("marcasEm", {}),):
-        for id_, gs in fonte.items():
-            for g, em in gs.items():
-                if em > aplicados.setdefault(id_, {}).get(g, ""):
-                    aplicados[id_][g] = em
-    # as linhas que a própria carteira escreveu (aparelho "carteira") já estão no banco, e a hora delas, em aplicados
-    todas = le_arquivos(a.arquivos)
-    linhas = [l for l in todas if l["recebido"] > desde and l["aparelho"] != "carteira"]
-    da_carteira = [l for l in todas if l["aparelho"] == "carteira"]
-    chegou = max([desde] + [l["recebido"] for l in linhas])
     bancodir = pathlib.Path(a.banco)
     saida = pathlib.Path(a.saida) if a.saida else bancodir.resolve().parent / "marcas-do-site"
-    print(f"{len(linhas)} linhas do site que chegaram depois de {desde or 'o começo'}")
+
+    def junta(dst, fonte):
+        for id_, gs in (fonte or {}).items():
+            for g, em in gs.items():
+                if isinstance(em, str) and em > dst.setdefault(id_, {}).get(g, ""):
+                    dst[id_][g] = em
+
+    # base: a hora de cada campo no próprio cupom exportado (emF, emU; marcaEm na versão 78). Valem as linhas mais novas
+    # que ela, decididas contra o banco como ele está (sem mudança, dão "igual").
+    base = {}
+    for f in bancodir.glob("*.json"):
+        doc = json.loads(f.read_text(encoding="utf-8"))
+        base[f.stem] = {g: max([e for e in (doc.get("em" + g), (doc.get("marcaEm") or {}).get(g)) if isinstance(e, str)] or [""]) for g in GRUPOS}
+    # barreira: horas de linhas já decididas (registro e documento da carteira); barram só as linhas MAIS VELHAS que
+    # elas. A mesma linha é decidida de novo: a carteira anota antes de o banco confirmar, e o banco pode ter recuado
+    # depois (gravação concorrente de outra carteira com hora menor), como na página.
+    barreira = {}
+    junta(barreira, reg.get("marcasEm", {}))
+    junta(barreira, site.get("aplicados", {}))
+    todas = le_arquivos(a.arquivos)
+    # da planilha, todas (ela é lida inteira); dos arquivos do "Enviar marcas", só as que chegaram depois de --desde
+    linhas = [l for l in todas if l["aparelho"] != "carteira" and (l.get("planilha") or l["recebido"] > desde)]
+    da_carteira = [l for l in todas if l["aparelho"] == "carteira"]
+    chegou = max([desde] + [l["recebido"] for l in linhas if l["recebido"] > desde])
+    print(f"{len(linhas)} linhas do site ({sum(1 for l in linhas if l['recebido'] > desde)} chegaram depois de {desde or 'o começo'})")
     patches, cont = {}, {"aplicar": 0, "igual": 0, "conflito": 0}
     atual = {}
-    # a hora de cada campo gravada no próprio cupom (emF, emU; marcaEm na versão 78) também vale
-    for f in bancodir.glob("*.json"):
-        doc = json.loads(f.read_text(encoding="utf-8"))
-        for g in GRUPOS:
-            for em in (doc.get("em" + g), (doc.get("marcaEm") or {}).get(g)):
-                if isinstance(em, str) and em > aplicados.get(f.stem, {}).get(g, ""):
-                    aplicados.setdefault(f.stem, {})[g] = em
-    # conferência: linhas das carteiras mais novas que a hora gravada no cupom
-    em_banco = {}
-    for f in bancodir.glob("*.json"):
-        doc = json.loads(f.read_text(encoding="utf-8"))
-        em_banco[f.stem] = {g: max([e for e in (doc.get("em" + g), (doc.get("marcaEm") or {}).get(g)) if isinstance(e, str)] or [""]) for g in GRUPOS}
-    for (id_, g), l in sorted(vencedoras(da_carteira, em_banco).items(), key=lambda kv: kv[1]["em"]):
-        f = bancodir / f"{id_}.json"
-        if not f.exists():
-            continue
+
+    def doc_atual(id_):
         if id_ not in atual:
-            atual[id_] = marca(json.loads(f.read_text(encoding="utf-8")))
-        if valor(atual[id_], g) != valor(l["depois"], g):
+            atual[id_] = marca(json.loads((bancodir / f"{id_}.json").read_text(encoding="utf-8")))
+        return atual[id_]
+
+    # conferência: linhas das carteiras mais novas que a hora gravada no cupom
+    for (id_, g), l in sorted(vencedoras(da_carteira, {}).items(), key=lambda kv: kv[1]["em"]):
+        if not (bancodir / f"{id_}.json").exists():
+            continue
+        b = base.get(id_, {}).get(g, "")
+        if l["em"] < b or (l["em"] == b and chave(l["depois"], g) <= chave(doc_atual(id_), g)):
+            continue  # o banco tem a mesma ou uma mais nova
+        if valor(doc_atual(id_), g) != valor(l["depois"], g):
             novo = valor(l["depois"], g)
             print(f"  conferir {l.get('nome') or id_} [{id_}] {NOME_G[g]}: banco {valor(atual[id_], g)} ficou para trás de uma carteira -> {novo}")
             atual[id_].update(novo)
             patches.setdefault(id_, {}).update(novo)
             patches[id_]["em" + g] = l["em"]
-        if l["em"] > aplicados.get(id_, {}).get(g, ""):
-            aplicados.setdefault(id_, {})[g] = l["em"]
-    for (id_, g), l in sorted(vencedoras(linhas, aplicados).items(), key=lambda kv: kv[1]["em"]):
-        f = bancodir / f"{id_}.json"
-        if not f.exists():
+            base.setdefault(id_, {})[g] = l["em"]
+        junta(barreira, {id_: {g: l["em"]}})
+    for (id_, g), l in sorted(vencedoras(linhas, base).items(), key=lambda kv: kv[1]["em"]):
+        if l["em"] < barreira.get(id_, {}).get(g, ""):
+            continue
+        if not (bancodir / f"{id_}.json").exists():
             print(f"  {id_}: não existe na carteira (ignorado)")
             continue
-        if id_ not in atual:
-            atual[id_] = marca(json.loads(f.read_text(encoding="utf-8")))
-        novo, sit = decide(atual[id_], l["antes"], l["depois"], g)
-        aplicados.setdefault(id_, {})[g] = l["em"]
+        novo, sit = decide(doc_atual(id_), l["antes"], l["depois"], g)
+        junta(barreira, {id_: {g: l["em"]}})
         cont[sit] += 1
         if novo:
             if sit == "conflito":
@@ -215,6 +247,10 @@ def main():
             atual[id_].update(novo)
             patches.setdefault(id_, {}).update(novo)
             patches[id_]["em" + g] = l["em"]  # a hora da marca vai no cupom (emF, emU), como a carteira grava
+            base.setdefault(id_, {})[g] = l["em"]
+    aplicados = {}
+    junta(aplicados, {k: {g: e for g, e in v.items() if e} for k, v in base.items()})
+    junta(aplicados, barreira)
     print(f"\n{cont['aplicar']} a aplicar, {cont['conflito']} conflitos decididos, {cont['igual']} já iguais na carteira")
     saida.mkdir(parents=True, exist_ok=True)
     for old in saida.glob("*.json"):
