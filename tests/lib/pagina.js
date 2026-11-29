@@ -89,6 +89,7 @@ async function abrirNavegador() {
  * @param {object} [o.snapshot]   cópia publicada servida como snapshot.json (sem isto, 404)
  * @param {object} [o.regras]     regras.json ({ id: texto }); sem isto, 404
  * @param {string|Function} [o.init]  script rodado antes da página (window.__mcp, window.__userDocs…)
+ * @param {(pg) => Promise<void>} [o.antes]  chamado antes de abrir a página
  * @param {boolean} [o.site]      com a marca do site do Pages (a página registra sw.js, que aqui dá 404)
  * @param {boolean} [o.esperarCartoes]  padrão true
  * @param {boolean} [o.compacta]   abre com a lista compacta, o padrão da página (os testes usam a completa,
@@ -133,6 +134,8 @@ async function abrir(o = {}) {
     ? r.fulfill({ status: 404, body: "" })
     : r.fulfill({ contentType: "application/json", body: o.geoJson || fs.readFileSync(path.join(RAIZ, "data", "geo.json"), "utf8") })));
   await pg.route(ORIGEM + "snapshot.json", (r) => (o.snapshot ? r.fulfill({ contentType: "application/json", body: JSON.stringify(o.snapshot) }) : r.fulfill({ status: 404, body: "" })));
+  // o.antes(pg): rotas e funções expostas que precisam existir antes de a página abrir (ex.: Apps Script emulado)
+  if (o.antes) await o.antes(pg);
   await pg.goto(ORIGEM);
   if (o.esperarCartoes === false) return pg;
   await pg.waitForSelector(".ticket");

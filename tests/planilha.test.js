@@ -1,47 +1,30 @@
-// Planilha de marcas do site (scripts/site/planilha.gs): o site grava cada marca na hora e lê as dos outros
-// aparelhos; a carteira lê a aba pelo conector Google Sheets e aplica no banco.
+// Planilha de marcas do site: o site grava cada toque na hora e lê os dos outros aparelhos; a carteira lê a aba
+// pelo conector Google Sheets e aplica no banco. O Apps Script é o de verdade (scripts/site/planilha.gs), rodando
+// em Node (lib/appsscript.js). Cada teste "estresse:" é um defeito que o teste de estresse de 29/11/2026 achou.
 const { test, after } = require("node:test");
 const assert = require("node:assert/strict");
 const { abrir, fechar, cupons, abrirFiltros, fecharFiltros, espera, texto } = require("./lib/pagina");
+const { carrega, ligar, URL } = require("./lib/appsscript");
 
 after(fechar);
 
-const URL = "https://script.google.com/macros/s/TESTE_123/exec";
 const N = { favorito: false, usado: false, usadoEm: null };
 const snapshot = (extra = {}) => ({ geradoEm: "2026-11-28", ...extra, cupons: cupons() });
+const estado = (pg) => pg.evaluate(() => JSON.parse(localStorage.getItem("cupons-em-dobro:site-marcas:v1")));
+const livres = () => cupons().filter((c) => !c.favorito && !c.usado);
+const comPlanilha = (extra = {}) => `if (!sessionStorage.getItem("__ok")) { localStorage.setItem("cupons-em-dobro:site-marcas:v1", ${JSON.stringify(JSON.stringify({ ligado: true, url: URL, ...extra }))}); sessionStorage.setItem("__ok", "1"); }`;
+const sincroniza = (pg) => pg.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+async function cartao(pg, c) { await pg.fill("#q", c.nome); await espera(pg, 250); return pg.locator(`#grid .ticket[data-id="${c.id}"]`); }
+// outro aparelho grava direto no Apps Script
+const deOutro = (as, ...linhas) => as.post(JSON.stringify({ aparelho: "outro", marcas: linhas.map(([em, c, antes, depois]) => ({ em, id: c.id, nome: c.nome, antes: { ...N, ...antes }, depois: { ...N, ...depois } })) }));
 
-// Apps Script falso: guarda os POST e responde ao GET com `remotas`
-async function appsScript(pg, remotas = [], { offline = false } = {}) {
-  const posts = [];
-  const cors = { "access-control-allow-origin": "*" };
-  await pg.route(`${URL}**`, async (r) => {
-    if (offline) return r.abort("internetdisconnected");
-    if (r.request().method() === "POST") {
-      const d = JSON.parse(r.request().postData());
-      posts.push(d);
-      return r.fulfill({ contentType: "application/json", headers: cors, body: JSON.stringify({ ok: true, gravadas: d.marcas.length }) });
-    }
-    const desde = new globalThis.URL(r.request().url()).searchParams.get("desde") || "";
-    return r.fulfill({ contentType: "application/json", headers: cors, body: JSON.stringify({ ok: true, marcas: remotas.filter((m) => m.em > desde) }) });
-  });
-  return posts;
-}
-async function ligaComPlanilha(pg, url = URL) {
-  await abrirFiltros(pg);
-  await pg.click("#site-marcar");
-  await espera(pg, 50);
-  await pg.fill("#site-url", url);
-  await pg.click("#site-url-ok");
-  await espera(pg, 200);
-}
-
-test("site: com o endereço da planilha, cada marca vai na hora e a fila fica vazia", async () => {
-  const pg = await abrir({ site: true, semBanco: true, snapshot: snapshot(), data: "2026-11-28T12:00:00" });
-  const posts = await appsScript(pg);
+test("site: com o endereço da planilha, cada toque vai na hora, com o antes e o depois daquele toque", async () => {
+  const as = carrega();
+  const pg = await abrir({ site: true, semBanco: true, snapshot: snapshot(), data: "2026-11-28T12:00:00", antes: (p) => ligar(p, as) });
+  const [a, b] = livres();
   // marca feita antes de ligar a planilha também vai
   await abrirFiltros(pg); await pg.click("#site-marcar"); await fecharFiltros(pg);
-  const [a, b] = await pg.$$eval("#grid .ticket", (t) => t.slice(0, 2).map((x) => x.dataset.id));
-  await pg.locator(`#grid .ticket[data-id="${a}"] .heart`).click();
+  await (await cartao(pg, a)).locator(".heart").click();
   await espera(pg, 50);
   await abrirFiltros(pg);
   assert.equal(await pg.$eval("#site-planilha", (e) => e.hidden), false);
@@ -50,95 +33,143 @@ test("site: com o endereço da planilha, cada marca vai na hora e a fila fica va
   await espera(pg, 300);
   assert.match(await texto(pg, "#toast-msg"), /Planilha ligada/);
   await fecharFiltros(pg);
-  await pg.locator(`#grid .ticket[data-id="${b}"] [data-act="use"]`).click();
-  await espera(pg, 300);
-  const enviadas = posts.flatMap((p) => p.marcas);
-  assert.deepEqual(enviadas.map((m) => m.id), [a, b]);
-  assert.deepEqual(enviadas[1].depois, { favorito: enviadas[1].antes.favorito, usado: true, usadoEm: "2026-11-28" });
-  assert.ok(posts.every((p) => /^[a-z0-9]{3,}$/.test(p.aparelho)), "identificador do aparelho");
+  const cb = await cartao(pg, b);
+  await cb.locator(".heart").click(); await espera(pg, 50);
+  await cb.locator(".heart").click(); await espera(pg, 300); // favoritou e desfavoritou
+  const linhas = as.valores().map(([em, id, , antes, depois, aparelho, recebido]) => ({ em, id, antes: JSON.parse(antes), depois: JSON.parse(depois), aparelho, recebido }));
+  assert.deepEqual(linhas.map((l) => [l.id, l.antes.favorito, l.depois.favorito]), [[a.id, false, true], [b.id, false, true], [b.id, true, false]]);
+  assert.ok(linhas.every((l) => /^[a-z0-9]{3,}$/.test(l.aparelho) && l.recebido >= "2026"), "aparelho e hora de chegada");
+  assert.ok(linhas[1].em < linhas[2].em, "horas crescentes no aparelho");
   assert.equal(await pg.$eval("#site-envio", (e) => e.hidden), true, "nada na fila");
   assert.match(await texto(pg, "#notice"), /vão para a planilha na hora/);
-  const s = await pg.evaluate(() => JSON.parse(localStorage.getItem("cupons-em-dobro:site-marcas:v1")));
-  assert.equal(s.url, URL);
-  assert.deepEqual(s.fila, []);
+  assert.deepEqual((await estado(pg)).fila, []);
   assert.deepEqual(pg.erros, []);
 });
 
-test("site: marcas de outro aparelho chegam pela planilha; a mais recente vale", async () => {
-  const todos = cupons();
-  const alvo = todos.find((c) => !c.favorito && !c.usado);
-  const pg = await abrir({ site: true, semBanco: true, snapshot: snapshot({ sincronizadoAte: "2026-11-28T08:00:00.000Z" }), data: "2026-11-28T12:00:00",
-    init: `localStorage.setItem("cupons-em-dobro:site-marcas:v1", ${JSON.stringify(JSON.stringify({ ligado: true, marcas: {}, url: URL, fila: [] }))})` });
-  await appsScript(pg, [
-    { em: "2026-11-28T07:00:00.000Z", id: alvo.id, antes: N, depois: { ...N, usado: true, usadoEm: "2026-11-27" } }, // já na cópia: ignorada
-    { em: "2026-11-28T10:00:00.000Z", id: alvo.id, antes: N, depois: { ...N, favorito: true } },
-  ]);
-  await pg.reload(); await pg.waitForSelector(".ticket"); await espera(pg, 500);
-  const sel = `#grid .ticket[data-id="${alvo.id}"]`;
-  const card = await pg.$(sel) || (await (async () => { await pg.fill("#q", alvo.nome); await espera(pg, 250); return pg.$(sel); })());
-  assert.ok(card, "continua disponível (a marca antiga de usado foi ignorada)");
-  assert.equal(await pg.getAttribute(`${sel} .heart`, "aria-pressed"), "true");
-  assert.equal(await pg.$eval("#site-envio", (e) => e.hidden), true, "marca remota não conta como pendente");
+test("estresse: por campo, o último que mudou vence (a linha de outro aparelho não apaga o favorito daqui)", async () => {
+  const as = carrega();
+  const c = livres()[0];
+  const pg = await abrir({ site: true, semBanco: true, snapshot: snapshot(), data: "2026-11-28T12:00:00", prefs: { status: "todos" }, init: comPlanilha(), antes: (p) => ligar(p, as) });
+  await (await cartao(pg, c)).locator(".heart").click(); // favorito aqui, às 12:00
+  await espera(pg, 200);
+  // outro aparelho, sem ter visto o favorito, marca como usado às 12:05
+  deOutro(as, ["2026-11-28T15:05:00.000Z", c, {}, { usado: true, usadoEm: "2026-11-28" }]);
+  await sincroniza(pg); await espera(pg, 300);
+  const card = await cartao(pg, c);
+  assert.equal(await card.locator(".heart").getAttribute("aria-pressed"), "true", "o favorito continua");
+  assert.equal(await card.evaluate((t) => t.classList.contains("is-used")), true, "e o usado chegou");
   assert.deepEqual(pg.erros, []);
 });
 
-test("site: sem conexão com a planilha, a marca fica na fila e o aviso diz quantas faltam", async () => {
-  const pg = await abrir({ site: true, semBanco: true, snapshot: snapshot(), data: "2026-11-28T12:00:00" });
-  await appsScript(pg, [], { offline: true });
-  await ligaComPlanilha(pg);
-  await fecharFiltros(pg);
-  await pg.locator("#grid .ticket .heart").first().click();
-  await espera(pg, 400);
-  assert.match(await texto(pg, "#site-envio"), /^1 marca deste aparelho ainda não chegou à planilha: sem conexão/);
-  const s = await pg.evaluate(() => JSON.parse(localStorage.getItem("cupons-em-dobro:site-marcas:v1")));
-  assert.equal(s.fila.length, 1);
-  // a rede volta
-  await pg.unroute(`${URL}**`);
-  const posts = await appsScript(pg);
-  await pg.evaluate(() => dispatchEvent(new Event("online")));
-  await espera(pg, 400);
-  assert.equal(posts.length, 1);
+test("estresse: com o relógio do celular atrasado, o toque feito depois de ver a marca de outro aparelho vence", async () => {
+  const as = carrega();
+  const c = livres()[0];
+  // relógio 10 minutos atrasado neste aparelho
+  const pg = await abrir({ site: true, semBanco: true, snapshot: snapshot(), init: `const __n = Date.now.bind(Date); Date.now = () => __n() - 600000; ${comPlanilha()}`, antes: (p) => ligar(p, as) });
+  deOutro(as, [new Date().toISOString(), c, {}, { favorito: true }]); // o outro aparelho, com a hora certa
+  await sincroniza(pg); await espera(pg, 300);
+  const card = await cartao(pg, c);
+  assert.equal(await card.locator(".heart").getAttribute("aria-pressed"), "true");
+  await card.locator(".heart").click(); // desfavorita aqui, depois de ver
+  await espera(pg, 300);
+  const [, , , , depois, , ] = as.valores().at(-1);
+  const linhas = as.valores();
+  assert.equal(JSON.parse(depois).favorito, false);
+  assert.ok(linhas.at(-1)[0] > linhas[0][0], `a hora do toque (${linhas.at(-1)[0]}) vem depois da marca vista (${linhas[0][0]})`);
+  assert.deepEqual(pg.erros, []);
+});
+
+test("estresse: marca antiga de um aparelho que ficou sem rede chega depois da cópia e vale", async () => {
+  const as = carrega();
+  const c = livres()[0];
+  // marcada às 08:00, mas só chegou à planilha agora (depois do sincronizadoAte da cópia)
+  deOutro(as, ["2026-11-28T08:00:00.000Z", c, {}, { favorito: true }]);
+  const pg = await abrir({ site: true, semBanco: true, snapshot: snapshot({ sincronizadoAte: "2026-11-28T10:00:00.000Z" }), data: "2026-11-28T12:00:00",
+    init: comPlanilha(), antes: (p) => ligar(p, as) });
+  await espera(pg, 300);
+  assert.equal(await (await cartao(pg, c)).locator(".heart").getAttribute("aria-pressed"), "true");
+  assert.deepEqual(pg.erros, []);
+});
+
+test("estresse: sem rede, a marca fica na fila; resposta perdida depois de gravar repete a linha sem mudar nada", async () => {
+  const as = carrega();
+  let off = true, perde = false;
+  const c = livres()[0];
+  const pg = await abrir({ site: true, semBanco: true, snapshot: snapshot(), data: "2026-11-28T12:00:00", init: comPlanilha(),
+    antes: (p) => ligar(p, as, { offline: () => off, perde: () => perde }) });
+  await (await cartao(pg, c)).locator(".heart").click();
+  await espera(pg, 300);
+  assert.match(await texto(pg, "#site-envio"), /^1 marca deste aparelho ainda não chegou à planilha: a planilha não respondeu agora/);
+  assert.equal((await estado(pg)).fila.length, 1);
+  // a rede volta, mas a resposta se perde: o Apps Script gravou e o aparelho manda de novo
+  off = false; perde = true;
+  await pg.evaluate(() => dispatchEvent(new Event("online"))); await espera(pg, 300);
+  assert.equal(as.valores().length, 1);
+  assert.equal((await estado(pg)).fila.length, 1, "o aparelho não ficou sabendo");
+  perde = false;
+  await sincroniza(pg); await espera(pg, 400);
+  assert.equal(as.valores().length, 2, "linha repetida");
+  assert.deepEqual((await estado(pg)).fila, []);
+  assert.equal(await (await cartao(pg, c)).locator(".heart").getAttribute("aria-pressed"), "true", "a repetida não muda nada");
   assert.equal(await pg.$eval("#site-envio", (e) => e.hidden), true);
 });
 
 test("site: endereço que não é de aplicativo da Web do Apps Script é recusado", async () => {
   const pg = await abrir({ site: true, semBanco: true, snapshot: snapshot() });
-  await ligaComPlanilha(pg, "https://exemplo.com/planilha");
+  await abrirFiltros(pg);
+  await pg.click("#site-marcar");
+  await pg.fill("#site-url", "https://exemplo.com/planilha");
+  await pg.click("#site-url-ok");
+  await espera(pg, 100);
   assert.match(await texto(pg, "#toast-msg"), /Endereço inválido/);
-  const s = await pg.evaluate(() => JSON.parse(localStorage.getItem("cupons-em-dobro:site-marcas:v1")));
-  assert.equal(s.url, "");
+  assert.equal((await estado(pg)).url, "");
 });
 
-test("carteira: aplica as marcas novas da planilha (o site vence; usado vence em conflito) e guarda até onde aplicou", async () => {
-  const todos = cupons();
-  const livres = todos.filter((c) => !c.favorito && !c.usado);
-  const [a, b, c, d] = livres;
-  const j = JSON.stringify;
-  const linhas = [
-    ["2026-11-27T10:00:00.000Z", d.id, d.nome, j(N), j({ ...N, favorito: true })], // antes de aplicadoAte: ignorada
-    ["2026-11-28T10:00:00.000Z", a.id, a.nome, j(N), j({ ...N, favorito: true })],
-    ["2026-11-28T10:01:00.000Z", b.id, b.nome, j(N), j({ ...N, usado: true, usadoEm: "2026-11-28" })],
-    // a carteira já marcou c como usado em 26/11; o site, em 28/11 (antes: disponível): conflito, data mais antiga
-    ["2026-11-28T10:02:00.000Z", c.id, c.nome, j(N), j({ ...N, usado: true, usadoEm: "2026-11-28" })],
-  ];
+test("carteira: aplica por campo, decide os conflitos e guarda até onde leu e a hora de cada campo", async () => {
+  const [a, b, c, d, e] = livres();
+  const as = carrega();
+  deOutro(as,
+    ["2026-11-27T10:00:00.000Z", d, {}, { favorito: true }], // chegou antes de aplicadoAte: já lida
+  );
+  const T0 = as.valores()[0][6];
+  deOutro(as,
+    ["2026-11-28T10:00:00.000Z", a, {}, { favorito: true }],
+    ["2026-11-28T10:01:00.000Z", a, {}, { usado: true, usadoEm: "2026-11-28" }], // outro aparelho, sem ter visto o favorito
+    ["2026-11-28T10:02:00.000Z", b, {}, { favorito: true }],
+    ["2026-11-28T10:03:00.000Z", b, { favorito: true }, {}], // favoritou e desfavoritou
+    // a carteira já marcou c como usado em 26/11; o site, em 28/11, a partir de disponível: conflito, data mais antiga
+    ["2026-11-28T10:04:00.000Z", c, {}, { usado: true, usadoEm: "2026-11-28" }],
+    // e chegou tarde, mais velha que a hora que já vale no favorito de e: perde
+    ["2026-11-28T09:00:00.000Z", e, {}, { favorito: true }],
+  );
   const pg = await abrir({
     data: "2026-11-28T12:00:00",
     ajustar: (docs) => { const x = docs.find((y) => y.id === c.id); x.usado = true; x.usadoEm = "2026-11-26"; },
-    init: `window.__userDocs = { site: { planilha: "PLANILHA_ID", aplicadoAte: "2026-11-27T12:00:00.000Z" } };
+    init: `window.__userDocs = { site: { planilha: "PLANILHA_ID", aplicadoAte: ${JSON.stringify(T0)}, aplicados: { ${JSON.stringify(e.id)}: { F: "2026-11-28T09:30:00.000Z" } } } };
       window.__chamadas = [];
-      window.__mcp = { callTool: async (server, tool, input) => { window.__chamadas.push({ server, tool, input }); return { payload: { range: "marcas!A2:E", values: ${j(linhas)} } }; } };`,
+      window.__mcp = { callTool: async (server, tool, input) => { window.__chamadas.push({ server, tool, input }); return { payload: { range: input.range, values: await window.__valores() } }; } };`,
+    antes: (p) => p.exposeFunction("__valores", () => as.valores()),
   });
   await espera(pg, 600);
   const chamadas = await pg.evaluate(() => window.__chamadas);
-  assert.deepEqual(chamadas[0], { server: "Google Sheets", tool: "get_values", input: { spreadsheetId: "PLANILHA_ID", range: "marcas!A2:E" } });
-  const esc = await pg.evaluate(() => window.__escritas);
-  const por = Object.fromEntries(esc.map((e) => [e.id, e.patch]));
-  assert.deepEqual(por[a.id], { favorito: true });
-  assert.deepEqual(por[b.id], { usado: true, usadoEm: "2026-11-28" });
-  assert.equal(por[c.id], undefined, "c continua usado em 26/11 (nada a gravar)");
-  assert.equal(por[d.id], undefined, "linha já aplicada");
-  assert.deepEqual(await pg.evaluate(() => window.__escritasUser), [{ id: "site", patch: { aplicadoAte: "2026-11-28T10:02:00.000Z" } }]);
-  assert.match(await texto(pg, "#toast-msg"), /^2 marcas feitas no site foram aplicadas na carteira\.$/);
+  assert.deepEqual(chamadas[0], { server: "Google Sheets", tool: "get_values", input: { spreadsheetId: "PLANILHA_ID", range: "marcas!A2:G" } });
+  const por = {};
+  for (const x of await pg.evaluate(() => window.__escritas)) por[x.id] = { ...por[x.id], ...x.patch };
+  assert.deepEqual(por[a.id], { favorito: true, usado: true, usadoEm: "2026-11-28" }, "os dois campos de a");
+  assert.equal(por[b.id], undefined, "b: favoritou e desfavoritou");
+  assert.equal(por[c.id], undefined, "c continua usado em 26/11");
+  assert.equal(por[d.id], undefined, "d: linha já lida");
+  assert.equal(por[e.id], undefined, "e: marca velha");
+  const cfg = await pg.evaluate(() => window.__userDocs.site);
+  assert.equal(cfg.aplicadoAte, as.valores().at(-1)[6]);
+  assert.deepEqual(cfg.aplicados[a.id], { F: "2026-11-28T10:00:00.000Z", U: "2026-11-28T10:01:00.000Z" });
+  assert.deepEqual(cfg.aplicados[b.id], { F: "2026-11-28T10:03:00.000Z" });
+  assert.deepEqual(cfg.aplicados[e.id], { F: "2026-11-28T09:30:00.000Z" });
+  assert.match(await texto(pg, "#toast-msg"), /^1 cupom marcado no site foi atualizado na carteira\.$/);
+  // ler de novo não aplica nada outra vez
+  const n = (await pg.evaluate(() => window.__escritas)).length;
+  await sincroniza(pg); await espera(pg, 400);
+  assert.equal((await pg.evaluate(() => window.__escritas)).length, n);
   assert.deepEqual(pg.erros, []);
 });
 
@@ -151,4 +182,71 @@ test("carteira: sem planilha configurada ou sem conector, nada é lido nem grava
   await espera(pg2, 400);
   assert.deepEqual(pg2.erros, []);
   assert.equal(await pg2.evaluate(() => (window.__escritasUser || []).length), 0);
+});
+
+test("Apps Script: recusa linhas inválidas, grava em texto e devolve só o que chegou depois de ?desde", async () => {
+  const as = carrega();
+  const r = as.post(JSON.stringify({ aparelho: "ab<script>", marcas: [
+    { em: "2026-11-28T10:00:00.000Z", id: "poa-em-dobro--x", nome: "X", antes: N, depois: { ...N, favorito: true } },
+    { em: "ontem", id: "poa-em-dobro--y", antes: N, depois: N },
+    { em: "2026-11-28T10:00:00.000Z", id: "ID ERRADO", antes: N, depois: N },
+    { em: "2026-11-28T10:00:00.000Z", id: "poa-em-dobro--z", antes: N, depois: { ...N, usado: true, usadoEm: "amanhã" } },
+  ] }));
+  assert.deepEqual(r, { ok: true, gravadas: 1 });
+  assert.equal(as.ss.getSheetByName("marcas").fmtTexto, true, "colunas em texto");
+  assert.equal(as.valores()[0][5], "abscript", "aparelho limpo");
+  assert.deepEqual(as.post("não é json").ok, false);
+  const rec = as.valores()[0][6];
+  assert.equal(as.get({ desde: "" }).marcas.length, 1);
+  assert.equal(as.get({ desde: rec }).marcas.length, 0);
+  // planilha da versão 74 (sem a coluna "recebido"): o cabeçalho ganha a coluna e as linhas antigas valem pela hora da marca
+  const velha = carrega();
+  const aba = velha.ss.insertSheet("marcas");
+  aba.getRange(1, 1, 1, 6).setValues([["em", "id", "nome", "antes", "depois", "aparelho"]]);
+  aba.getRange(2, 1, 1, 6).setValues([["2026-11-28T09:00:00.000Z", "poa-em-dobro--x", "X", JSON.stringify(N), JSON.stringify({ ...N, favorito: true }), "ab"]]);
+  assert.equal(velha.get({ desde: "2026-11-28T08:00:00.000Z" }).marcas[0].recebido, "2026-11-28T09:00:00.000Z");
+  assert.equal(aba.linhas[0][6], "recebido");
+});
+
+test("estresse: a carteira e o marcas-do-site.py tomam as mesmas decisões (300 linhas aleatórias, 3 sementes)", async () => {
+  const fs = require("fs"), os = require("os"), path = require("path"), { execFileSync } = require("child_process");
+  const alvo = livres().slice(0, 6);
+  for (const semente of [7, 8, 9]) {
+    let x = semente; const rnd = () => ((x = (x * 1103515245 + 12345) % 2147483648) / 2147483648);
+    const marca = () => { const u = rnd() < 0.5; return { favorito: rnd() < 0.5, usado: u, usadoEm: u ? (rnd() < 0.5 ? "2026-11-27" : "2026-11-28") : null }; };
+    // estado da carteira antes: alguns já mudados nela (para cair nos conflitos)
+    const inicio = Object.fromEntries(alvo.map((c) => [c.id, rnd() < 0.5 ? marca() : { ...N }]));
+    const valores = [];
+    for (let i = 0; i < 300; i++) {
+      const c = alvo[Math.floor(rnd() * alvo.length)];
+      const em = new Date(Date.UTC(2026, 10, 28, 10, 0, Math.floor(rnd() * 3600))).toISOString();
+      valores.push([em, c.id, c.nome, JSON.stringify(marca()), JSON.stringify(marca()), "ab", new Date(Date.UTC(2026, 10, 28, 12, 0, i)).toISOString()]);
+    }
+    const aplicadoAte = valores[49][6]; // as 50 primeiras já foram lidas
+    const aplicados = { [alvo[0].id]: { F: "2026-11-28T10:30:00.000Z" } };
+    const pg = await abrir({
+      ajustar: (docs) => { for (const d of docs) if (inicio[d.id]) Object.assign(d, inicio[d.id]); },
+      init: `window.__userDocs = { site: { planilha: "P", aplicadoAte: ${JSON.stringify(aplicadoAte)}, aplicados: ${JSON.stringify(aplicados)} } };
+        window.__mcp = { callTool: async () => ({ payload: { values: ${JSON.stringify(valores)} } }) };`,
+    });
+    await espera(pg, 600);
+    const js = await pg.evaluate((ids) => Object.fromEntries(ids.map((id) => { const d = window.__docs.find((y) => y.id === id); return [id, { favorito: !!d.favorito, usado: !!d.usado, usadoEm: d.usado ? d.usadoEm || null : null }]; })), alvo.map((c) => c.id));
+    const cfgJs = await pg.evaluate(() => window.__userDocs.site);
+    await pg.context().close();
+    // o mesmo pelo script
+    const t = fs.mkdtempSync(path.join(os.tmpdir(), "paridade-"));
+    fs.mkdirSync(path.join(t, "banco", "cupons"), { recursive: true });
+    for (const c of alvo) fs.writeFileSync(path.join(t, "banco", "cupons", `${c.id}.json`), JSON.stringify({ nome: c.nome, ...inicio[c.id] }));
+    fs.writeFileSync(path.join(t, "aba.json"), JSON.stringify({ values: valores }));
+    fs.writeFileSync(path.join(t, "site.json"), JSON.stringify({ planilha: "P", aplicadoAte, aplicados }));
+    execFileSync("python3", [path.join(__dirname, "..", "scripts", "marcas-do-site.py"), path.join(t, "aba.json"), "--banco", path.join(t, "banco", "cupons"), "--site", path.join(t, "site.json"), "--registro", path.join(t, "reg.json")], { stdio: "pipe" });
+    const py = Object.fromEntries(alvo.map((c) => [c.id, { ...inicio[c.id] }]));
+    for (const w of JSON.parse(fs.readFileSync(path.join(t, "banco", "marcas-do-site", "writes.json"), "utf8"))) Object.assign(py[w.doc_id], JSON.parse(fs.readFileSync(w.file_path, "utf8")));
+    for (const id in py) if (!py[id].usado) py[id].usadoEm = null;
+    assert.deepEqual(js, py, `semente ${semente}`);
+    const sitePy = JSON.parse(fs.readFileSync(path.join(t, "banco", "marcas-do-site", "site.json"), "utf8"));
+    assert.equal(cfgJs.aplicadoAte, sitePy.aplicadoAte);
+    assert.deepEqual(cfgJs.aplicados, sitePy.aplicados);
+    fs.rmSync(t, { recursive: true });
+  }
 });
