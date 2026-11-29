@@ -20,6 +20,16 @@ carteira no claude.ai (ao abrir e a cada minuto) ◀── conector Google Sheet
 4. Em cada aparelho, no site: **Filtros › Lista**, ligue **Marcar neste aparelho**, cole o endereço em **Endereço da planilha de marcas** e toque em **Salvar**.
 5. Peça ao Claude para ligar a planilha à carteira: ele grava o ID da planilha em `data/users/<id>/site` (área privada do banco). Na primeira vez que a carteira ler a planilha, o claude.ai pergunta se ela pode usar o conector Google Sheets.
 
+## Leitura pública (opcional, para quem abre o site sem o endereço de escrita)
+
+1. Em **script.google.com › Novo projeto**, cole o conteúdo de `scripts/site/planilha-leitura.gs` e troque `COLE_AQUI_O_ID_DA_PLANILHA` pelo ID da planilha (o trecho do endereço dela entre `/d/` e `/edit`).
+2. **Implantar › Nova implantação › Aplicativo da Web**, "Executar como: Eu", "Quem pode acessar: Qualquer pessoa". Autorize e copie o endereço `/exec`.
+3. Mande esse endereço ao Claude: ele vai para `data/site/leitura.json` e entra na próxima publicação. Esse endereço **pode** ficar público: o script não tem `doPost`, então só lê, e as marcas já são públicas na cópia do site.
+
+## Marcas feitas na carteira
+
+A carteira também escreve na aba `marcas` (aparelho `carteira`), pelo conector Google Sheets, logo depois de gravar no banco. Na primeira vez, o claude.ai pergunta se ela pode escrever na planilha. Os aparelhos veem essas marcas em até um minuto.
+
 ## Cuidados
 
 - **O endereço `/exec` é a senha.** Quem tiver o endereço consegue gravar marcas. Ele fica só nos aparelhos (no navegador), nunca no código do site nem no repositório. Se vazar: **Implantar › Gerenciar implantações**, arquive a implantação, crie outra e cole o novo endereço nos aparelhos.

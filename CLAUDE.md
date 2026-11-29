@@ -19,6 +19,6 @@ O dono do repositório autorizou, para **todas as sessões deste repositório**,
 - Vale para atualizar a página publicada depois de mudar `cupons.html`, `data/geo.json` ou o banco (inclusive a cópia sem login, `snapshot.json`).
 - Siga o passo a passo da regra 4 do `TRANSFERENCIA.md`: testes (`cd tests && npm test`), exportar o banco e conferir com `scripts/sincronizar.py`, gerar `snapshot.json` e `regras.json`, publicar com `url` e `files: {"geo.json": "<saida>/geo.json", "snapshot.json": "<saida>/snapshot.json", "regras.json": "<saida>/regras.json"}`, regenerar `docs/` com `scripts/gerar-site.py`.
 - Antes de publicar, leia a versão publicada (`Artifact` com `action: read`) e confira que ela é igual ao `cupons.html` do branch padrão; se não for, junte as mudanças em vez de sobrescrever.
-- Não passe `capabilities` (as atuais ficam sozinhas: `db`, `user` e `mcp` com o Google Sheets/`get_values` da planilha de marcas; `{}` apaga as permissões do banco e o conector). Se um dia precisar declarar, repita as três.
+- Não passe `capabilities` (as atuais ficam sozinhas: `db`, `user` e `mcp` com o Google Sheets (`get_values` e `append_values`) da planilha de marcas; `{}` apaga as permissões do banco e o conector). Se um dia precisar declarar, repita as três.
 - A autorização é só para **publicar** a página. Apagar o artifact, mudar o compartilhamento ou gravar no banco continuam exigindo pedido do usuário (as regras do banco estão no `TRANSFERENCIA.md`).
 - `.claude/settings.json` libera a ferramenta Artifact sem perguntar nas sessões deste repositório.

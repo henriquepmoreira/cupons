@@ -103,6 +103,16 @@ class Script(unittest.TestCase):
         self.assertEqual(reg["sincronizadoAte"], "2026-11-28T19:05:01.000Z")
         self.assertEqual(reg["marcasEm"], site["aplicados"])
 
+    def test_pula_as_linhas_da_carteira(self):
+        j = json.dumps
+        (self.t / "aba.json").write_text(j({"values": [
+            ["2026-11-28T19:00:00.000Z", "poa--a", "A", j(m()), j(m(favorito=True)), "carteira", "2099-01-01T00:00:00.000Z"],
+            ["2026-11-28T19:01:00.000Z", "poa--b", "B", j(m()), j(m(favorito=True)), "ab", "2026-11-28T19:01:01.000Z"],
+        ]}))
+        roda(self.t, self.t / "aba.json", "--banco", self.banco, "--registrar", "--registro", self.reg)
+        self.assertEqual([w["doc_id"] for w in self.saida("writes.json")], ["poa--b"])
+        self.assertEqual(json.loads(self.reg.read_text())["sincronizadoAte"], "2026-11-28T19:01:01.000Z", "a hora da carteira não entra no corte")
+
     def test_arquivo_do_enviar_marcas_versoes_1_e_2(self):
         v2 = {"tipo": "cupons-em-dobro/marcas-do-site", "versao": 2, "exportadoEm": "2026-11-28T20:00:00.000Z", "copiaDe": "2026-11-28",
               "marcas": [{"em": "2026-11-28T19:00:00.000Z", "id": "poa--a", "nome": "A", "antes": m(), "depois": m(favorito=True)},

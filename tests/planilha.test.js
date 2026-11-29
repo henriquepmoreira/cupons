@@ -4,7 +4,7 @@
 const { test, after } = require("node:test");
 const assert = require("node:assert/strict");
 const { abrir, fechar, cupons, abrirFiltros, fecharFiltros, espera, texto } = require("./lib/pagina");
-const { carrega, ligar, URL } = require("./lib/appsscript");
+const { carrega, ligar, URL, URL_LEITURA } = require("./lib/appsscript");
 
 after(fechar);
 
@@ -249,4 +249,97 @@ test("estresse: a carteira e o marcas-do-site.py tomam as mesmas decisões (300 
     assert.deepEqual(cfgJs.aplicados, sitePy.aplicados);
     fs.rmSync(t, { recursive: true });
   }
+});
+
+// carteira ligada ao Apps Script emulado pelo conector: get_values lê, append_values acrescenta
+const carteiraCom = (as, cfg, extra = "") => ({
+  init: `window.__userDocs = { site: ${JSON.stringify(cfg)} }; window.__chamadas = [];
+    window.__mcp = { callTool: async (server, tool, input) => {
+      window.__chamadas.push({ tool, input });
+      if (window.__falhaAnexo && tool === "append_values") throw Object.assign(new Error("falha"), { code: "server_unavailable", retryable: true });
+      if (tool === "append_values") { await window.__anexa(input.values); return { payload: { updates: { updatedRows: input.values.length } } }; }
+      return { payload: { range: input.range, values: await window.__valores() } };
+    } }; ${extra}`,
+  antes: async (p) => { await p.exposeFunction("__valores", () => as.valores()); await p.exposeFunction("__anexa", (v) => as.anexa(v)); },
+});
+
+test("carteira: a marca feita nela vai para a planilha (o site a vê) e a leitura seguinte pula a própria linha", async () => {
+  const as = carrega();
+  const c = livres()[0];
+  deOutro(as, ["2026-11-28T09:00:00.000Z", livres()[1], {}, { favorito: true }]);
+  const rec0 = as.valores()[0][6];
+  const pg = await abrir({ ...carteiraCom(as, { planilha: "P", aplicadoAte: rec0, aplicados: {} }) });
+  await espera(pg, 500);
+  await (await cartao(pg, c)).locator(".heart").click();
+  await espera(pg, 1500); // a anotação espera 0,8 s para juntar toques seguidos
+  const anexos = (await pg.evaluate(() => window.__chamadas)).filter((x) => x.tool === "append_values");
+  assert.equal(anexos.length, 1);
+  assert.equal(anexos[0].input.spreadsheetId, "P");
+  assert.equal(anexos[0].input.range, "marcas!A1");
+  const [em, id, nome, antes, depois, aparelho, recebido] = anexos[0].input.values[0];
+  assert.deepEqual([id, nome, aparelho], [c.id, c.nome, "carteira"]);
+  assert.deepEqual([JSON.parse(antes).favorito, JSON.parse(depois).favorito], [false, true]);
+  assert.ok(recebido > rec0, "chega depois do que já está na planilha");
+  const cfg = await pg.evaluate(() => window.__userDocs.site);
+  assert.deepEqual(cfg.aplicados[c.id], { F: em }, "a hora da marca vale no campo");
+  // o site lê a linha da carteira
+  const site = await abrir({ site: true, semBanco: true, snapshot: snapshot({ sincronizadoAte: rec0 }), init: comPlanilha(), antes: (p) => ligar(p, as) });
+  await espera(site, 300);
+  assert.equal(await (await cartao(site, c)).locator(".heart").getAttribute("aria-pressed"), "true");
+  await site.context().close();
+  // ler de novo: a própria linha não vira gravação
+  const n = (await pg.evaluate(() => window.__escritas)).length;
+  await sincroniza(pg); await espera(pg, 500);
+  assert.equal((await pg.evaluate(() => window.__escritas)).length, n);
+  assert.deepEqual(pg.erros, []);
+});
+
+test("carteira: gravação recusada pelo banco não vai para a planilha; falha do conector fica na fila e vai depois", async () => {
+  const as = carrega();
+  const [a, b] = livres();
+  const pg = await abrir({ ...carteiraCom(as, { planilha: "P", aplicadoAte: "" }) });
+  await espera(pg, 500);
+  await pg.evaluate(() => { window.__falhaEscrita = "outro"; });
+  await (await cartao(pg, a)).locator(".heart").click();
+  await espera(pg, 1500);
+  assert.equal(as.valores().length, 0, "o banco recusou: nada na planilha");
+  await pg.evaluate(() => { window.__falhaEscrita = null; window.__falhaAnexo = true; });
+  await (await cartao(pg, b)).locator(".heart").click();
+  await espera(pg, 1500);
+  assert.equal(as.valores().length, 0);
+  await pg.evaluate(() => { window.__falhaAnexo = false; });
+  await sincroniza(pg); await espera(pg, 800);
+  assert.deepEqual(as.valores().map((l) => l[1]), [b.id], "foi na nova tentativa");
+  assert.deepEqual(pg.erros, []);
+});
+
+test("site: sem o endereço de escrita, lê as marcas novas pelo endereço público da cópia (só leitura)", async () => {
+  const as = carrega();
+  const c = livres()[0];
+  deOutro(as, ["2026-11-28T11:00:00.000Z", c, {}, { favorito: true }]);
+  const pg = await abrir({ site: true, semBanco: true, snapshot: snapshot({ leitura: URL_LEITURA }), antes: (p) => ligar(p, as) });
+  await espera(pg, 300);
+  assert.equal(await (await cartao(pg, c)).locator(".heart").getAttribute("aria-pressed"), "true");
+  assert.equal(await pg.$eval("#grid .ticket .heart", (b) => b.disabled), true, "continua só para consulta");
+  assert.deepEqual(pg.erros, []);
+  await pg.context().close();
+  // leitura fora do ar: fica a cópia, sem aviso
+  const pg2 = await abrir({ site: true, semBanco: true, snapshot: snapshot({ leitura: URL_LEITURA }), antes: (p) => ligar(p, as, { offline: () => true }) });
+  await espera(pg2, 300);
+  assert.equal(await pg2.$eval("#site-envio", (e) => e.hidden), true);
+  assert.equal(await (await cartao(pg2, c)).locator(".heart").getAttribute("aria-pressed"), "false");
+  await pg2.context().close();
+  // endereço que não é do Apps Script é ignorado
+  const pg3 = await abrir({ site: true, semBanco: true, snapshot: snapshot({ leitura: "https://exemplo.com/x" }) });
+  await espera(pg3, 300);
+  assert.deepEqual(pg3.erros, []);
+});
+
+test("Apps Script de leitura: sem doPost e com a mesma resposta do doGet do planilha.gs", () => {
+  const as = carrega();
+  assert.deepEqual(as.temPost, { escrita: true, leitura: false });
+  deOutro(as, ["2026-11-28T11:00:00.000Z", livres()[0], {}, { favorito: true }]);
+  as.anexa([["2026-11-28T11:01:00.000Z", livres()[1].id, "Y", JSON.stringify(N), JSON.stringify({ ...N, usado: true, usadoEm: "2026-11-28" }), "carteira", "2099-01-01T00:00:00.000Z"]]);
+  assert.deepEqual(as.leitura({ desde: "" }), as.get({ desde: "" }));
+  assert.equal(as.leitura({ desde: as.valores()[0][6] }).marcas.length, 1);
 });
