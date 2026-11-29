@@ -5,15 +5,17 @@
  * cada "usado" na hora (doPost) e lê as marcas dos outros aparelhos (doGet). A carteira lê a aba
  * "marcas" pelo conector Google Sheets e aplica no banco. Instalação em scripts/site/PLANILHA.md.
  *
- * Aba "marcas", uma linha por marca, só acrescentada (nada é apagado):
- *   em (ISO, hora do aparelho) | id do cupom | nome | antes (JSON) | depois (JSON) | aparelho
- * "antes" e "depois" são { favorito, usado, usadoEm }.
+ * Aba "marcas", uma linha por toque, só acrescentada (nada é apagado):
+ *   em (ISO, hora do aparelho) | id do cupom | nome | antes (JSON) | depois (JSON) | aparelho | recebido (ISO)
+ * "antes" e "depois" são { favorito, usado, usadoEm } logo antes e logo depois do toque. "recebido" é a hora
+ * em que a linha chegou aqui: quem lê ("?desde=", a carteira) corta por ela, para não perder a marca de um
+ * aparelho que ficou sem rede e mandou depois. Linha repetida (reenvio depois de resposta perdida) não faz mal.
  *
  * Não há login: o endereço do aplicativo da Web funciona como senha. Ele fica só nos aparelhos
  * (Filtros › Lista › Endereço da planilha), nunca no código do site.
  */
 const ABA = "marcas";
-const COLUNAS = ["em", "id", "nome", "antes", "depois", "aparelho"];
+const COLUNAS = ["em", "id", "nome", "antes", "depois", "aparelho", "recebido"];
 
 function aba_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -22,6 +24,8 @@ function aba_() {
     a = ss.insertSheet(ABA);
     a.getRange(1, 1, 1, COLUNAS.length).setValues([COLUNAS]);
     a.setFrozenRows(1);
+  } else if (a.getRange(1, COLUNAS.length).getValue() !== COLUNAS[COLUNAS.length - 1]) {
+    a.getRange(1, COLUNAS.length).setValue(COLUNAS[COLUNAS.length - 1]); // planilha da versão 74, sem "recebido"
   }
   return a;
 }
@@ -52,9 +56,14 @@ function doPost(e) {
     const aparelho = String(d.aparelho || "").replace(/[^\w-]/g, "").slice(0, 20);
     if (ms.length) {
       const a = aba_();
+      // horas de chegada crescentes, mesmo com dois envios no mesmo milissegundo
+      const props = PropertiesService.getScriptProperties();
+      let t = Math.max(Date.now(), Number(props.getProperty("ultimo") || 0) + 1);
+      const recebido = ms.map(() => new Date(t++).toISOString());
+      props.setProperty("ultimo", String(t - 1));
       const r = a.getRange(a.getLastRow() + 1, 1, ms.length, COLUNAS.length);
       r.setNumberFormat("@"); // texto: a planilha não converte a hora em data
-      r.setValues(ms.map((m) => [m.em, m.id, String(m.nome || "").slice(0, 120), JSON.stringify(marca_(m.antes)), JSON.stringify(marca_(m.depois)), aparelho]));
+      r.setValues(ms.map((m, i) => [m.em, m.id, String(m.nome || "").slice(0, 120), JSON.stringify(marca_(m.antes)), JSON.stringify(marca_(m.depois)), aparelho, recebido[i]]));
     }
     return resposta_({ ok: true, gravadas: ms.length });
   } catch (err) {
@@ -64,14 +73,15 @@ function doPost(e) {
   }
 }
 
-// ?desde=<ISO>: só as marcas depois dessa hora (a cópia publicada já tem as anteriores)
+// ?desde=<ISO>: só as linhas que chegaram depois dessa hora (a cópia publicada já tem as anteriores)
 function doGet(e) {
   const desde = String((e && e.parameter && e.parameter.desde) || "");
   const linhas = aba_().getDataRange().getDisplayValues().slice(1);
   const marcas = [];
   for (const l of linhas) {
-    if (!(l[0] > desde)) continue;
-    try { marcas.push({ em: l[0], id: l[1], antes: JSON.parse(l[3]), depois: JSON.parse(l[4]) }); } catch (_) {}
+    const recebido = l[6] || l[0]; // linhas da versão 74 não têm "recebido"
+    if (!(recebido > desde)) continue;
+    try { marcas.push({ em: l[0], id: l[1], antes: JSON.parse(l[3]), depois: JSON.parse(l[4]), recebido }); } catch (_) {}
   }
   return resposta_({ ok: true, marcas });
 }

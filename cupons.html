@@ -2093,39 +2093,80 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
   // ficam na carteira do claude.ai, que os cartões e o aviso do topo abrem em outra aba.
   const NO_SITE = !!document.querySelector('meta[name="cupons-site"]');
   const CARTEIRA = "https://claude.ai/artifact/6YpmFkzyRmo1QhkfRksYGc";
-  /* Marcar no site (opção "Marcar neste aparelho", desligada por padrão): favoritos e usados ficam no
-     aparelho, por cima da cópia publicada, com o valor de antes ({ id: { nome, antes, depois, em } }).
-     "Enviar marcas" gera um arquivo que o Claude aplica na carteira ao republicar (scripts/marcas-do-site.py);
-     a cópia nova traz sincronizadoAte, e as marcas de até essa hora saem daqui.
-     Com o endereço de uma planilha (Apps Script de scripts/site/planilha.gs, guardado só no aparelho), cada
-     marca entra na fila e vai para a planilha na hora; o site lê de lá as marcas dos outros aparelhos, e a
-     carteira (conector Google Sheets) as aplica no banco ao abrir. */
+  /* Marcar no site (opção "Marcar neste aparelho", desligada por padrão). Cada toque vira uma linha
+     { em, id, nome, antes, depois } (antes e depois daquele toque). Junção: por campo — favorito (F) e usado com
+     a data (U) —, o último que mudou vence (maior em). siteM.vals = { id: { F|U: { v, em } } } guarda o que vale
+     por cima da cópia publicada, que traz marcasEm ({ id: { F, U } }: até quando cada campo já está nela).
+     Sem planilha, as linhas ficam em siteM.log até "Enviar marcas" (arquivo para scripts/marcas-do-site.py).
+     Com o endereço da planilha (scripts/site/planilha.gs, guardado só no aparelho), vão por siteM.fila na hora;
+     o site lê de lá as linhas dos outros aparelhos e a carteira as aplica no banco (conector Google Sheets).
+     Linhas repetidas (resposta perdida, reenvio) não mudam nada. */
   const SITE_KEY = "cupons-em-dobro:site-marcas:v1";
   const MARCA_CAMPOS = ["favorito", "usado", "usadoEm"];
-  const siteM = { ligado: false, marcas: {}, enviadoEm: null, url: "", fila: [], erro: false, dev: "" };
-  try { const s = JSON.parse(localStorage.getItem(SITE_KEY) || "null"); if (s && s.marcas && typeof s.marcas === "object") Object.assign(siteM, { ligado: !!s.ligado, marcas: s.marcas, enviadoEm: s.enviadoEm || null, url: typeof s.url === "string" ? s.url : "", fila: Array.isArray(s.fila) ? s.fila : [], dev: s.dev || "" }); } catch (_) {}
-  if (!siteM.dev) siteM.dev = Math.random().toString(36).slice(2, 8); // identifica o aparelho na planilha
-  let _sincAte = null; // sincronizadoAte da cópia aberta
-  function salvaSite() { try { localStorage.setItem(SITE_KEY, JSON.stringify(siteM)); } catch (_) {} }
-  const marcaDe = (c) => ({ favorito: !!c.favorito, usado: !!c.usado, usadoEm: c.usado ? c.usadoEm || null : null });
+  const GRUPOS = { F: ["favorito"], U: ["usado", "usadoEm"] };
+  const siteM = { ligado: false, url: "", dev: "", enviadoEm: null, fila: [], log: [], vals: {}, erro: false };
+  const marcaDe = (c) => ({ favorito: !!c?.favorito, usado: !!c?.usado, usadoEm: c?.usado ? c.usadoEm || null : null });
   const mesmaMarca = (a, b) => MARCA_CAMPOS.every((k) => a[k] === b[k]);
-  const siteMarcando = () => NO_SITE && siteM.ligado && state.copiaDe !== null;
-  function aplicaSite(cupons, ate) {
-    const porId = new Map(cupons.map((c) => [c.id, c]));
-    for (const [id, m] of Object.entries(siteM.marcas)) {
-      const c = porId.get(id);
-      if (!c || !m.depois || (ate && m.em <= ate) || mesmaMarca(marcaDe(c), m.depois)) delete siteM.marcas[id];
-      else Object.assign(c, m.depois);
+  const mudouG = (a, d, g) => GRUPOS[g].some((k) => a[k] !== d[k]);
+  const valorDe = (m, g) => Object.fromEntries(GRUPOS[g].map((k) => [k, m[k]]));
+  // linha válida: em e id em texto, antes e depois normalizados
+  const linhaDe = (l) => (l && typeof l.em === "string" && typeof l.id === "string" && l.antes && l.depois ? { em: l.em, id: l.id, nome: l.nome, antes: marcaDe(l.antes), depois: marcaDe(l.depois) } : null);
+  // para cada cupom e campo, a linha mais recente que mudou o campo e é mais nova que t[id][g]
+  function vencedoras(linhas, t) {
+    const v = new Map();
+    for (const l of linhas) for (const g in GRUPOS) {
+      if (!mudouG(l.antes, l.depois, g) || l.em <= (t(l.id, g) || "")) continue;
+      const k = `${l.id}|${g}`, o = v.get(k);
+      if (!o || l.em >= o.l.em) v.set(k, { l, g });
     }
+    return [...v.values()];
+  }
+  try {
+    const s = JSON.parse(localStorage.getItem(SITE_KEY) || "null");
+    if (s && typeof s === "object") {
+      Object.assign(siteM, { ligado: !!s.ligado, url: typeof s.url === "string" ? s.url : "", dev: s.dev || "", enviadoEm: s.enviadoEm || null,
+        fila: (Array.isArray(s.fila) ? s.fila : []).map(linhaDe).filter(Boolean), log: (Array.isArray(s.log) ? s.log : []).map(linhaDe).filter(Boolean),
+        vals: s.vals && typeof s.vals === "object" ? s.vals : {} });
+      // versão 73: { marcas: { id: { antes, depois, em } } } vira uma linha por cupom
+      if (s.marcas && typeof s.marcas === "object") for (const [id, m] of Object.entries(s.marcas)) { const l = !m.remota && linhaDe({ ...m, id }); if (l) { siteM.log.push(l); registra(l); } }
+    }
+  } catch (_) {}
+  if (!siteM.dev) siteM.dev = Math.random().toString(36).slice(2, 8); // identifica o aparelho na planilha
+  let _sincAte = null, _marcasEm = {}; // da cópia aberta
+  function salvaSite() { try { localStorage.setItem(SITE_KEY, JSON.stringify(siteM)); } catch (_) {} }
+  function registra(l) { for (const g in GRUPOS) if (mudouG(l.antes, l.depois, g)) (siteM.vals[l.id] ||= {})[g] = { v: valorDe(l.depois, g), em: l.em }; }
+  const emDe = (id, g) => { const a = _marcasEm[id]?.[g] || "", b = siteM.vals[id]?.[g]?.em || ""; return a > b ? a : b; };
+  const siteMarcando = () => NO_SITE && siteM.ligado && state.copiaDe !== null;
+  // cópia nova: o campo que ela já traz com hora igual ou mais nova sai do aparelho; o resto vale por cima
+  function aplicaSite(cupons, M) {
+    const porId = new Map(cupons.map((c) => [c.id, c]));
+    for (const gs of Object.values(M)) for (const g in gs) viu(gs[g]);
+    for (const [id, gs] of Object.entries(siteM.vals)) {
+      const c = porId.get(id);
+      for (const g of Object.keys(gs)) { if (!c || !GRUPOS[g] || (M[id]?.[g] || "") >= gs[g].em) delete gs[g]; else Object.assign(c, gs[g].v); }
+      if (!Object.keys(gs).length) delete siteM.vals[id];
+    }
+    siteM.log = siteM.log.filter((l) => Object.keys(GRUPOS).some((g) => mudouG(l.antes, l.depois, g) && l.em > (M[l.id]?.[g] || "")));
     salvaSite();
   }
+  // horas sempre crescentes neste aparelho e nunca antes da última marca já vista (relógio do celular atrasado:
+  // o toque feito depois de ver uma marca de outro aparelho vem depois dela)
+  let _ultMs = 0;
+  const viu = (em) => { const t = Date.parse(em); if (t > _ultMs) _ultMs = t; };
+  for (const gs of Object.values(siteM.vals)) for (const g in gs) viu(gs[g].em);
+  function agoraIso() { _ultMs = Math.max(Date.now(), _ultMs + 1); return new Date(_ultMs).toISOString(); }
   function marcaSite(c, patch) {
-    const m = siteM.marcas[c.id] || { nome: c.nome, antes: marcaDe(c) };
+    const antes = marcaDe(c);
     Object.assign(c, patch);
-    m.depois = marcaDe(c); m.em = new Date().toISOString();
-    if (mesmaMarca(m.antes, m.depois)) delete siteM.marcas[c.id]; else siteM.marcas[c.id] = m;
-    // vai à planilha mesmo quando voltou ao valor de antes: os outros aparelhos e a carteira desfazem também
-    if (siteM.url) siteM.fila.push({ em: m.em, id: c.id, nome: c.nome, antes: m.antes, depois: m.depois });
+    const depois = marcaDe(c);
+    if (mesmaMarca(antes, depois)) return;
+    const l = { em: agoraIso(), id: c.id, nome: c.nome, antes, depois };
+    registra(l); siteM.log.push(l);
+    if (siteM.url) siteM.fila.push(l);
+    else { // sem planilha ninguém viu as linhas: voltou ao valor da primeira, o cupom sai do arquivo a enviar
+      const ls = siteM.log.filter((x) => x.id === c.id);
+      if (mesmaMarca(ls[0].antes, depois)) { siteM.log = siteM.log.filter((x) => x.id !== c.id); delete siteM.vals[c.id]; }
+    }
     salvaSite();
     enviaFila();
   }
@@ -2141,30 +2182,33 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
       const d = await r.json();
       if (!d || d.ok !== true) throw new Error("recusado");
       siteM.fila.splice(0, lote.length); siteM.erro = false;
-    } catch (_) { siteM.erro = true; }
+    } catch (_) { siteM.erro = true; } // resposta perdida depois de gravar: a linha vai de novo, repetida (não muda nada)
     _enviando = false; salvaSite(); renderQuieto();
     if (!siteM.erro && siteM.fila.length) enviaFila();
   }
-  // marcas dos outros aparelhos: a mais recente de cada cupom vale, se for mais nova que a deste
+  // linhas que chegaram à planilha depois da cópia (desde = sincronizadoAte, pela hora de chegada)
+  let _buscando = false;
   async function buscaPlanilha() {
-    if (!NO_SITE || !siteM.url || state.copiaDe === null) return;
+    if (!NO_SITE || !siteM.url || state.copiaDe === null || _buscando) return;
+    _buscando = true;
     try {
       const r = await fetch(`${siteM.url}?desde=${encodeURIComponent(_sincAte || "")}`);
       const d = await r.json();
       if (!d || d.ok !== true || !Array.isArray(d.marcas)) throw new Error("resposta inválida");
-      const ult = new Map();
-      for (const m of d.marcas) if (m && typeof m.id === "string" && typeof m.em === "string" && m.depois && (!ult.has(m.id) || m.em > ult.get(m.id).em)) ult.set(m.id, m);
       let mudou = false;
-      for (const [id, m] of ult) {
-        const loc = siteM.marcas[id], c = state.cupons.find((x) => x.id === id);
-        if (!c || (loc && loc.em >= m.em) || (_sincAte && m.em <= _sincAte)) continue;
-        const dep = marcaDe(m.depois);
-        if (!mesmaMarca(marcaDe(c), dep)) { Object.assign(c, dep); mudou = true; }
-        siteM.marcas[id] = { nome: c.nome, antes: loc ? loc.antes : marcaDe(m.antes || {}), depois: dep, em: m.em, remota: 1 };
+      const linhas = d.marcas.map(linhaDe).filter(Boolean);
+      for (const l of linhas) viu(l.em);
+      for (const { l, g } of vencedoras(linhas, emDe)) {
+        const c = state.cupons.find((x) => x.id === l.id);
+        if (!c) continue;
+        const v = valorDe(l.depois, g);
+        if (GRUPOS[g].some((k) => marcaDe(c)[k] !== v[k])) { Object.assign(c, v); mudou = true; }
+        (siteM.vals[l.id] ||= {})[g] = { v, em: l.em };
       }
       siteM.erro = false; salvaSite();
       if (mudou) renderQuieto();
     } catch (_) { siteM.erro = true; renderQuieto(); }
+    _buscando = false;
   }
   const siteCopia = () => NO_SITE && state.copiaDe !== null && !siteM.ligado;
   function renderSite() {
@@ -2175,14 +2219,14 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     if (pronto && siteM.url) { // com a planilha, só o que ainda não chegou lá
       const n = siteM.fila.length;
       setHidden($("site-envio"), !n);
-      if (n) htmlDe($("site-envio-txt")).textContent = `${n === 1 ? "1 marca deste aparelho ainda não chegou" : `${n} marcas deste aparelho ainda não chegaram`} à planilha${siteM.erro ? ": sem conexão com ela agora, nova tentativa quando a rede voltar" : ""}.`;
+      if (n) htmlDe($("site-envio-txt")).textContent = `${n === 1 ? "1 marca deste aparelho ainda não chegou" : `${n} marcas deste aparelho ainda não chegaram`} à planilha${siteM.erro ? ": a planilha não respondeu agora (sem rede ou o Apps Script recusou); nova tentativa em seguida" : ""}.`;
       return;
     }
-    const ms = pronto ? Object.values(siteM.marcas).filter((m) => !m.remota) : [];
-    setHidden($("site-envio"), !ms.length);
-    if (!ms.length) return;
-    const velha = ms.map((m) => m.em).sort()[0].slice(0, 10), dias = diasEntre(velha, today());
-    htmlDe($("site-envio-txt")).innerHTML = `${ms.length === 1 ? "1 marca deste aparelho ainda não foi" : `${ms.length} marcas deste aparelho ainda não foram`} para a carteira${siteM.enviadoEm ? ` (última exportação ${dataHtml(siteM.enviadoEm.slice(0, 10))})` : ""}.${dias >= 5 ? ` A mais antiga é de ${dataHtml(velha)}: envie logo, o navegador pode apagar dados de sites pouco usados.` : ""}`;
+    const ids = pronto ? new Set(siteM.log.map((l) => l.id)) : new Set(), n = ids.size;
+    setHidden($("site-envio"), !n);
+    if (!n) return;
+    const velha = siteM.log.map((l) => l.em).sort()[0].slice(0, 10), dias = diasEntre(velha, today());
+    htmlDe($("site-envio-txt")).innerHTML = `${n === 1 ? "1 cupom marcado neste aparelho ainda não foi" : `${n} cupons marcados neste aparelho ainda não foram`} para a carteira${siteM.enviadoEm ? ` (última exportação ${dataHtml(siteM.enviadoEm.slice(0, 10))})` : ""}.${dias >= 5 ? ` A mais antiga é de ${dataHtml(velha)}: envie logo, o navegador pode apagar dados de sites pouco usados.` : ""}`;
   }
   function renderNotice() {
     const el = $("notice");
@@ -2772,13 +2816,13 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
   const queues = new Map();
   // escritas feitas na lista guardada antes de o banco responder; vão ao banco assim que ele chegar
   const pendentes = [];
-  function write(id, patch) {
+  function write(id, patch, semRedesenho) { // semRedesenho: várias gravações seguidas, um render no fim
     if (siteMarcando()) { const c = state.cupons.find((x) => x.id === id); if (c) { marcaSite(c, patch); render(); } return; }
     if (state.readOnly || (!col && !state.deCache)) return;
     const c = state.cupons.find((x) => x.id === id);
     const antes = c ? Object.fromEntries(Object.keys(patch).map((k) => [k, c[k] ?? null])) : null;
     if (c) Object.assign(c, patch); // resposta imediata; o onSnapshot confirma
-    render();
+    if (!semRedesenho) render();
     if (!col) { pendentes.push([id, patch, antes]); return; }
     envia(id, patch, antes);
   }
@@ -2962,20 +3006,18 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     }, () => { state.lugaresProntos = true; render(); });
   }
 
-  /* Marcas feitas no site, vindas da planilha (conector Google Sheets, só para a dona ou o dono). O endereço
-     da planilha e até onde já foi aplicado ficam em data/users/<id>/site = { planilha, aplicadoAte }, área
-     privada. Mesmas regras do scripts/marcas-do-site.py: o site vence; em conflito de usado, usado vence com
-     a data mais antiga. */
-  function decideSite(b, a, d) {
-    const f = { ...b }, u = (m) => `${m.usado}|${m.usadoEm}`;
-    if (d.favorito !== a.favorito) f.favorito = d.favorito;
-    if (u(d) !== u(a) && u(b) !== u(d)) {
-      if (u(b) === u(a)) { f.usado = d.usado; f.usadoEm = d.usadoEm; }
-      else { const us = [b, d].filter((m) => m.usado); f.usado = us.length > 0; f.usadoEm = us.map((m) => m.usadoEm).filter(Boolean).sort()[0] || null; }
-    }
-    const patch = {};
-    for (const k of MARCA_CAMPOS) if (f[k] !== b[k]) patch[k] = f[k];
-    return Object.keys(patch).length ? patch : null;
+  /* Marcas feitas no site, vindas da planilha (conector Google Sheets, só para a dona ou o dono). A planilha e
+     até onde já foi aplicado ficam em data/users/<id>/site = { planilha, aplicadoAte, aplicados }, área privada:
+     aplicadoAte é a hora de chegada (coluna "recebido") da última linha lida; aplicados = { id: { F|U: em } },
+     a hora da marca que vale em cada campo (uma marca mais velha que chegue depois não passa por cima).
+     Mesma decisão do scripts/marcas-do-site.py: por campo, a linha mais recente vence; se a carteira mudou o
+     campo para um terceiro valor, o site vence no favorito e, no usado, usado vence com a data mais antiga. */
+  function decideGrupo(b, a, d, g) {
+    const igual = (x, y) => GRUPOS[g].every((k) => x[k] === y[k]);
+    if (igual(b, d)) return null;
+    if (g === "F" || igual(b, a)) return valorDe(d, g);
+    const us = [b, d].filter((m) => m.usado), f = { usado: us.length > 0, usadoEm: us.map((m) => m.usadoEm).filter(Boolean).sort()[0] || null };
+    return igual(b, f) ? null : f;
   }
   let _planilha = null; // { mcp, ref, cfg }
   async function marcasDaPlanilha(db, user) {
@@ -2987,6 +3029,8 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     ref.onSnapshot((snap) => {
       const d = snap.exists ? snap.data() : null;
       const primeira = !_planilha;
+      // a hora de chegada só anda para frente (o snapshot de uma gravação antiga não volta o que já foi lido)
+      if (d && _planilha && (_planilha.cfg.aplicadoAte || "") > (d.aplicadoAte || "")) return;
       _planilha = d && typeof d.planilha === "string" ? { mcp, ref, cfg: d } : null;
       if (primeira && _planilha) puxaPlanilha();
     }, () => {});
@@ -3000,27 +3044,31 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     if (!col || state.phase !== "ready" || state.deCache) { setTimeout(puxaPlanilha, 3000); return; } // a lista do banco ainda não chegou
     _puxando = true;
     try {
-      const r = await p.mcp.callTool("Google Sheets", "get_values", { spreadsheetId: p.cfg.planilha, range: "marcas!A2:E" }, { cache: false });
-      const linhas = Array.isArray(r?.payload?.values) ? r.payload.values : [];
-      const ate = p.cfg.aplicadoAte || "";
-      const ult = new Map();
+      const r = await p.mcp.callTool("Google Sheets", "get_values", { spreadsheetId: p.cfg.planilha, range: "marcas!A2:G" }, { cache: false });
+      const valores = Array.isArray(r?.payload?.values) ? r.payload.values : [];
+      const ate = p.cfg.aplicadoAte || "", aplic = JSON.parse(JSON.stringify(p.cfg.aplicados || {}));
+      const linhas = [];
       let maior = ate;
-      for (const [em, id, , a, d] of linhas) {
-        if (typeof em !== "string" || em <= ate || typeof id !== "string") continue;
-        try { const m = { em, antes: marcaDe(JSON.parse(a)), depois: marcaDe(JSON.parse(d)) }; if (em > maior) maior = em; if (!ult.has(id) || em > ult.get(id).em) ult.set(id, m); } catch (_) {}
+      for (const [em, id, nome, a, d, , rec] of valores) {
+        const chegou = rec || em; // linhas da versão 74, sem "recebido"
+        if (typeof chegou !== "string" || !(chegou > ate)) continue;
+        try { const l = linhaDe({ em, id, nome, antes: JSON.parse(a), depois: JSON.parse(d) }); if (l) { linhas.push(l); if (chegou > maior) maior = chegou; } } catch (_) {}
       }
       if (maior === ate) return;
-      let n = 0;
+      const patches = new Map();
+      for (const { l, g } of vencedoras(linhas, (id, gg) => aplic[id]?.[gg])) {
+        const c = state.cupons.find((x) => x.id === l.id);
+        if (!c) continue;
+        const f = decideGrupo({ ...marcaDe(c), ...patches.get(l.id) }, l.antes, l.depois, g);
+        (aplic[l.id] ||= {})[g] = l.em;
+        if (f) patches.set(l.id, { ...patches.get(l.id), ...f });
+      }
       silenciarAnuncio = true;
-      try {
-        for (const [id, m] of ult) {
-          const c = state.cupons.find((x) => x.id === id);
-          const patch = c && decideSite(marcaDe(c), m.antes, m.depois);
-          if (patch) { write(id, patch); n++; }
-        }
-      } finally { silenciarAnuncio = false; }
-      await p.ref.update({ aplicadoAte: maior });
-      if (n) toast(n === 1 ? "1 marca feita no site foi aplicada na carteira." : `${n} marcas feitas no site foram aplicadas na carteira.`);
+      try { for (const [id, patch] of patches) write(id, patch, true); if (patches.size) render(); } finally { silenciarAnuncio = false; }
+      const n = patches.size;
+      p.cfg = { ...p.cfg, aplicadoAte: maior, aplicados: aplic }; // antes do snapshot: a próxima leitura não aplica de novo
+      await p.ref.update({ aplicadoAte: maior, aplicados: aplic });
+      if (n) toast(n === 1 ? "1 cupom marcado no site foi atualizado na carteira." : `${n} cupons marcados no site foram atualizados na carteira.`);
     } catch (e) {
       const c = e?.code;
       if (["needs_reauth", "server_not_connected", "selection_required"].includes(c)) { _planilha = null; toast("Não foi possível ler a planilha de marcas do site: reconecte o Google Sheets em Configurações › Conectores do claude.ai."); }
@@ -3039,7 +3087,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
       if (!Array.isArray(data.cupons) || !data.cupons.length) throw new Error("cópia vazia");
       // a lista guardada neste aparelho fica quando é mais nova que a cópia publicada
       if (state.deCache && data.geradoEm && state.deCache > data.geradoEm) throw new Error("guardada é mais nova");
-      if (NO_SITE) { _sincAte = data.sincronizadoAte || null; aplicaSite(data.cupons, _sincAte); }
+      if (NO_SITE) { _sincAte = data.sincronizadoAte || null; _marcasEm = data.marcasEm && typeof data.marcasEm === "object" ? data.marcasEm : {}; aplicaSite(data.cupons, _marcasEm); }
       state.cupons = data.cupons;
       state.copiaDe = data.geradoEm || "";
       state.readOnly = !(NO_SITE && siteM.ligado);
@@ -3260,7 +3308,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     salvaSite(); renderQuieto();
     toast(v ? "Planilha ligada: as marcas deste aparelho vão para ela na hora." : "Planilha desligada: as marcas ficam neste aparelho até serem enviadas ao Claude.");
     if (v) { // o que já estava marcado aqui também vai
-      for (const [id, m] of Object.entries(siteM.marcas)) if (!m.remota) siteM.fila.push({ em: m.em, id, nome: m.nome, antes: m.antes, depois: m.depois });
+      siteM.fila.push(...siteM.log);
       salvaSite(); enviaFila(); buscaPlanilha();
     }
   }
@@ -3274,8 +3322,8 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
   // arquivo para o Claude: pelo menu de compartilhar do celular (o Chrome não compartilha .json: vai como texto) ou baixado
   $("site-enviar").addEventListener("click", async () => {
     const em = new Date().toISOString();
-    const txt = JSON.stringify({ tipo: "cupons-em-dobro/marcas-do-site", versao: 1, exportadoEm: em, copiaDe: state.copiaDe,
-      marcas: Object.entries(siteM.marcas).map(([id, m]) => ({ id, nome: m.nome, antes: m.antes, depois: m.depois, em: m.em })) }, null, 1);
+    const txt = JSON.stringify({ tipo: "cupons-em-dobro/marcas-do-site", versao: 2, exportadoEm: em, copiaDe: state.copiaDe,
+      marcas: siteM.log }, null, 1);
     const nome = `marcas-do-site-${em.slice(0, 10)}`;
     let compartilhou = false;
     try {
