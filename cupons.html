@@ -2104,11 +2104,14 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
   const SITE_KEY = "cupons-em-dobro:site-marcas:v1";
   const MARCA_CAMPOS = ["favorito", "usado", "usadoEm"];
   const GRUPOS = { F: ["favorito"], U: ["usado", "usadoEm"] };
-  const siteM = { ligado: false, url: "", dev: "", enviadoEm: null, fila: [], log: [], vals: {}, erro: false };
+  const siteM = { ligado: false, url: "", dev: "", enviadoEm: null, fila: [], log: [], vals: {}, erro: false, lidoAte: "" };
   const marcaDe = (c) => ({ favorito: !!c?.favorito, usado: !!c?.usado, usadoEm: c?.usado ? c.usadoEm || null : null });
   const mesmaMarca = (a, b) => MARCA_CAMPOS.every((k) => a[k] === b[k]);
   const mudouG = (a, d, g) => GRUPOS[g].some((k) => a[k] !== d[k]);
   const valorDe = (m, g) => Object.fromEntries(GRUPOS[g].map((k) => [k, m[k]]));
+  // hora da marca de cada campo no cupom: emF e emU, um campo por grupo (gravar o usado não apaga a hora do
+  // favorito, como acontecia com um mapa só); o marcaEm ({ F, U }) da versão 78 também vale
+  const emCampo = (c, g) => { const a = c?.["em" + g] || "", b = c?.marcaEm?.[g] || ""; return a > b ? a : b; };
   // linha válida: em e id em texto, antes e depois normalizados
   const linhaDe = (l) => (l && typeof l.em === "string" && typeof l.id === "string" && l.antes && l.depois ? { em: l.em, id: l.id, nome: l.nome, antes: marcaDe(l.antes), depois: marcaDe(l.depois) } : null);
   // para cada cupom e campo, a linha mais recente que mudou o campo e é mais nova que t[id][g]
@@ -2126,7 +2129,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     if (s && typeof s === "object") {
       Object.assign(siteM, { ligado: !!s.ligado, url: typeof s.url === "string" ? s.url : "", dev: s.dev || "", enviadoEm: s.enviadoEm || null,
         fila: (Array.isArray(s.fila) ? s.fila : []).map(linhaDe).filter(Boolean), log: (Array.isArray(s.log) ? s.log : []).map(linhaDe).filter(Boolean),
-        vals: s.vals && typeof s.vals === "object" ? s.vals : {} });
+        vals: s.vals && typeof s.vals === "object" ? s.vals : {}, lidoAte: typeof s.lidoAte === "string" ? s.lidoAte : "" });
       // versão 73: { marcas: { id: { antes, depois, em } } } vira uma linha por cupom
       if (s.marcas && typeof s.marcas === "object") for (const [id, m] of Object.entries(s.marcas)) { const l = !m.remota && linhaDe({ ...m, id }); if (l) { siteM.log.push(l); registra(l); } }
     }
@@ -2194,12 +2197,17 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     if (!NO_SITE || !url || state.copiaDe === null || _buscando) return;
     _buscando = true;
     try {
-      const r = await fetch(`${url}?desde=${encodeURIComponent(_sincAte || "")}`);
+      // só o que chegou depois da última leitura deste aparelho (com 15 min de folga: as linhas da carteira usam o
+      // relógio do computador), e nunca antes da cópia; antes, cada minuto baixava tudo desde a última publicação
+      const folga = siteM.lidoAte ? new Date(Date.parse(siteM.lidoAte) - 15 * 60000).toISOString() : "";
+      const desde = folga > (_sincAte || "") ? folga : _sincAte || "";
+      const r = await fetch(`${url}?desde=${encodeURIComponent(desde)}`);
       const d = await r.json();
       if (!d || d.ok !== true || !Array.isArray(d.marcas)) throw new Error("resposta inválida");
       let mudou = false;
       const linhas = d.marcas.map(linhaDe).filter(Boolean);
       for (const l of linhas) viu(l.em);
+      for (const m of d.marcas) if (typeof m?.recebido === "string" && m.recebido > siteM.lidoAte) siteM.lidoAte = m.recebido;
       for (const { l, g } of vencedoras(linhas, emDe)) {
         const c = state.cupons.find((x) => x.id === l.id);
         if (!c) continue;
@@ -2824,21 +2832,50 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     if (siteMarcando()) { const c = state.cupons.find((x) => x.id === id); if (c) { marcaSite(c, patch); render(); } return; }
     if (state.readOnly || (!col && !state.deCache)) return;
     const c = state.cupons.find((x) => x.id === id);
-    const antes = c ? Object.fromEntries([...Object.keys(patch), "marcaEm"].map((k) => [k, c[k] ?? null])) : null;
+    const antes = c ? Object.fromEntries([...Object.keys(patch), "emF", "emU"].map((k) => [k, c[k] ?? null])) : null;
     const antesM = c && marcaDe(c);
     if (c) Object.assign(c, patch); // resposta imediata; o onSnapshot confirma
     // marca feita na carteira: vai também para a planilha de marcas (o site a vê em até um minuto), e a hora de
-    // cada campo vai junto no cupom (marcaEm): outra carteira aberta não carimba um toque antes dela
+    // cada campo vai junto no cupom (emF, emU): outra carteira aberta não carimba um toque antes dela
     let linha = null;
     if (c && !daPlanilha && !mesmaMarca(antesM, marcaDe(c))) {
       linha = { em: agoraIso(), id, nome: c.nome, antes: antesM, depois: marcaDe(c) };
-      const me = { ...(antes.marcaEm || {}) };
-      for (const g in GRUPOS) if (mudouG(linha.antes, linha.depois, g)) me[g] = linha.em;
-      patch = { ...patch, marcaEm: me }; c.marcaEm = me;
+      const me = {};
+      for (const g in GRUPOS) if (mudouG(linha.antes, linha.depois, g)) me["em" + g] = linha.em;
+      patch = { ...patch, ...me }; Object.assign(c, me);
     }
+    if (c) for (const g in GRUPOS) if (patch["em" + g] && GRUPOS[g].some((k) => k in patch)) {
+      const k = `${id}|${g}`, ja = _minhas.get(k), em = patch["em" + g];
+      _minhas.set(k, { id, g, em, v: valorDe(marcaDe(c), g), t: performance.now(), n: ja && ja.em === em ? ja.n : 0 });
+    }
+    if (_minhas.size) { clearTimeout(_reafirmaTimer); _reafirmaTimer = setTimeout(reafirma, 2200); }
     if (!semRedesenho) render();
+    // a linha entra na fila guardada já agora, esperando o banco: fechar a carteira com a gravação a caminho não a perde
+    if (linha) anotaPlanilha(linha, true);
     if (!col) { pendentes.push([id, patch, antes, linha]); return; }
     envia(id, patch, antes, linha);
+  }
+  /* Duas carteiras abertas que gravam o mesmo campo antes de uma ver a outra: no banco fica a que chegou por
+     último, mesmo com a hora menor. Cada carteira lembra o que gravou
+     (_minhas) e, se o banco voltar com hora menor nesse campo, grava de novo; quem tem hora menor desiste. Todas
+     acabam na marca de maior hora, a mesma que a planilha e o site escolhem. */
+  const _minhas = new Map(); // "id|g" -> { id, g, em, v, t, n }
+  let _reafirmaTimer = null;
+  function reafirma() {
+    if (!_minhas.size || state.readOnly || !col) return;
+    const porId = new Map(state.cupons.map((c) => [c.id, c])), agora = performance.now(), patches = new Map();
+    for (const [k, m] of _minhas) {
+      const c = porId.get(m.id), dEm = emCampo(c, m.g);
+      const igual = c && GRUPOS[m.g].every((x) => marcaDe(c)[x] === m.v[x]);
+      if (!c || dEm > m.em || (dEm === m.em && igual) || m.n >= 5) { _minhas.delete(k); continue; } // outra mais nova, confirmada ou desistiu
+      if (agora - m.t < 2000) continue; // a gravação desta carteira ainda pode estar a caminho
+      const p = patches.get(m.id) || {};
+      Object.assign(p, m.v); p["em" + m.g] = m.em;
+      patches.set(m.id, p); m.n++;
+    }
+    for (const [id, p] of patches) write(id, p, true, true);
+    if (patches.size) renderQuieto();
+    else if (_minhas.size) { clearTimeout(_reafirmaTimer); _reafirmaTimer = setTimeout(reafirma, 2200); } // ainda esperando confirmação
   }
   // Se o banco recusar, a tela volta ao que era (antes, o coração ficava marcado e o cupom "usado" sumia
   // da lista sem ter sido gravado; o leitor de tela ouvia um estado que não existia)
@@ -2851,12 +2888,14 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     const run = async () => {
       try {
         await col.doc(id).update(patch);
-        if (linha) anotaPlanilha(linha); // só depois de o banco aceitar
+        if (linha) confirmaAnotacao(linha); // o banco aceitou: a linha pode ir para a planilha
       } catch (e) {
         if (e && e.code === "unavailable") {
           await new Promise((r) => setTimeout(r, 600 + Math.random() * 900));
-          try { await col.doc(id).update(patch); if (linha) anotaPlanilha(linha); return; } catch (e2) { e = e2; }
+          try { await col.doc(id).update(patch); if (linha) confirmaAnotacao(linha); return; } catch (e2) { e = e2; }
         }
+        for (const g in GRUPOS) _minhas.delete(`${id}|${g}`);
+        if (linha) descartaAnotacao(linha); // o banco recusou: a planilha não fica com uma marca que ele não tem
         const ficou = desfazLocal(id, antes);
         if (e && (e.code === "invalid_argument" || e.code === "not_granted")) {
           state.readOnly = true;
@@ -2888,7 +2927,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); }
     return `${(h >>> 0).toString(36)}.${t.length}`;
   }
-  function semMarcas(c) { const o = enxuto(c); delete o.favorito; delete o.usado; delete o.usadoEm; delete o.marcaEm; return o; }
+  function semMarcas(c) { const o = enxuto(c); delete o.favorito; delete o.usado; delete o.usadoEm; delete o.marcaEm; delete o.emF; delete o.emU; return o; }
   function leCache() {
     try {
       const c = JSON.parse(localStorage.getItem(CACHE_KEY) || "null");
@@ -2901,7 +2940,8 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
             const v = m.marcas[x.id];
             if (v?.f) x.favorito = true;
             if (v?.u) { x.usado = true; if (v.u !== 1) x.usadoEm = v.u; }
-            if (v?.e) x.marcaEm = v.e;
+            if (v?.e?.F) x.emF = v.e.F;
+            if (v?.e?.U) x.emU = v.e.U;
           }
           if (typeof m.em === "string" && m.em > c.em) c.em = m.em;
         }
@@ -2944,7 +2984,10 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
         const em = new Date().toISOString(), lista = state.cupons;
         const dados = JSON.stringify(lista.map(semMarcas)), h = hashTxt(dados);
         const marcas = {};
-        for (const c of lista) if (c.favorito || c.usado || c.marcaEm) marcas[c.id] = { ...(c.favorito ? { f: 1 } : {}), ...(c.usado ? { u: c.usadoEm || 1 } : {}), ...(c.marcaEm ? { e: c.marcaEm } : {}) };
+        for (const c of lista) {
+          const e = Object.fromEntries(["F", "U"].map((g) => [g, emCampo(c, g)]).filter(([, v]) => v));
+          if (c.favorito || c.usado || e.F || e.U) marcas[c.id] = { ...(c.favorito ? { f: 1 } : {}), ...(c.usado ? { u: c.usadoEm || 1 } : {}), ...(e.F || e.U ? { e } : {}) };
+        }
         if (h !== _cacheHash) { // dados novos: a lista inteira; senão, só as marcas
           localStorage.setItem(CACHE_KEY, `{"em":${JSON.stringify(em)},"h":${JSON.stringify(h)},"cupons":${dados}}`);
           _cacheHash = h;
@@ -2982,7 +3025,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
       const jaHavia = state.phase === "ready" && state.cupons.length > 0;
       const cartaoFocado = document.activeElement?.closest?.(".ticket")?.dataset.id || null;
       state.cupons = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      for (const c of state.cupons) if (c.marcaEm) for (const g in c.marcaEm) viu(c.marcaEm[g]);
+      for (const c of state.cupons) for (const g in GRUPOS) { const e = emCampo(c, g); if (e) viu(e); }
       if (!snap.metadata.fromCache) {
         clearTimeout(slowTimer); state.slow = false; state.phase = "ready";
         state.deCache = null; state.cacheLento = false;
@@ -2991,6 +3034,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
       // mudança de outro aparelho: sem anunciar o total no meio da leitura
       if (jaHavia) silenciarAnuncio = true;
       try { render(); } finally { silenciarAnuncio = false; }
+      setTimeout(() => { reafirma(); confirmaPeloBanco(); }, 0);
       // o cartão focado saiu da lista: o foco foi ao vizinho; diz por quê
       if (jaHavia && cartaoFocado && !document.querySelector(`.ticket[data-id="${CSS.escape(cartaoFocado)}"]`)) {
         const c = state.cupons.find((x) => x.id === cartaoFocado);
@@ -3046,18 +3090,39 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     for (const [id, gs] of Object.entries(b || {})) for (const [g, em] of Object.entries(gs)) if (em > (r[id]?.[g] || "")) (r[id] ||= {})[g] = em;
     return r;
   }
-  // fila guardada no navegador: recarregar ou fechar a carteira com o conector fora do ar não perde a marca
+  /* Fila guardada no navegador: recarregar ou fechar a carteira com o conector fora do ar, ou com a gravação no
+     banco a caminho, não perde a marca. Cada linha entra esperando o banco (p: 1) e só vai à planilha quando ele
+     aceita (confirmaAnotacao) ou quando o cupom chega do banco com a hora dela em emF/emU (a gravação chegou,
+     mesmo que a página que a fez tenha fechado); recusada, ou sem chegar em um minuto, sai da fila. */
   const ANOTA_KEY = "cupons-em-dobro:carteira-para-planilha:v1";
   const _paraPlanilha = [];
-  try { const f = JSON.parse(localStorage.getItem(ANOTA_KEY) || "[]"); if (Array.isArray(f)) _paraPlanilha.push(...f.map(linhaDe).filter(Boolean)); } catch (_) {}
+  try { const f = JSON.parse(localStorage.getItem(ANOTA_KEY) || "[]"); if (Array.isArray(f)) for (const x of f) { const l = linhaDe(x); if (l) _paraPlanilha.push({ ...l, p: x.p ? 1 : 0, t: Number(x.t) || 0 }); } } catch (_) {}
   const guardaAnotacoes = () => { try { localStorage.setItem(ANOTA_KEY, JSON.stringify(_paraPlanilha)); } catch (_) {} };
   let _anotando = false, _anotaTimer = null;
-  function anotaPlanilha(l) { _paraPlanilha.push(l); guardaAnotacoes(); clearTimeout(_anotaTimer); _anotaTimer = setTimeout(enviaAnotacoes, 800); }
+  const mesmaLinha = (a, b) => a.id === b.id && a.em === b.em;
+  const agendaAnotacoes = () => { clearTimeout(_anotaTimer); _anotaTimer = setTimeout(enviaAnotacoes, 800); };
+  function anotaPlanilha(l, esperando) { _paraPlanilha.push({ ...l, p: esperando ? 1 : 0, t: Date.now() }); guardaAnotacoes(); if (!esperando) agendaAnotacoes(); }
+  function confirmaAnotacao(l) { const x = _paraPlanilha.find((y) => mesmaLinha(y, l)); if (x) { x.p = 0; guardaAnotacoes(); agendaAnotacoes(); } }
+  function descartaAnotacao(l) { const i = _paraPlanilha.findIndex((y) => mesmaLinha(y, l)); if (i >= 0) { _paraPlanilha.splice(i, 1); guardaAnotacoes(); } }
+  // ao receber o banco: as que esperavam e cuja hora já está no cupom foram gravadas; as velhas demais, não
+  function confirmaPeloBanco() {
+    let mudou = false;
+    const porId = new Map(state.cupons.map((c) => [c.id, c]));
+    for (let i = _paraPlanilha.length - 1; i >= 0; i--) {
+      const l = _paraPlanilha[i];
+      if (!l.p) continue;
+      const c = porId.get(l.id), gs = Object.keys(GRUPOS).filter((g) => mudouG(l.antes, l.depois, g));
+      if (c && gs.length && gs.every((g) => emCampo(c, g) >= l.em)) { l.p = 0; mudou = true; }
+      else if (Date.now() - l.t > 60000) { _paraPlanilha.splice(i, 1); mudou = true; }
+    }
+    if (mudou) { guardaAnotacoes(); agendaAnotacoes(); }
+  }
   async function enviaAnotacoes() {
     const p = _planilha;
     if (!p || _anotando || !_paraPlanilha.length) return;
     _anotando = true;
-    const lote = _paraPlanilha.slice(0, 50);
+    const lote = _paraPlanilha.filter((l) => !l.p).slice(0, 50);
+    if (!lote.length) { _anotando = false; return; }
     let ok = false;
     try {
       // hora de chegada depois de tudo o que já está na planilha (o relógio do computador pode estar atrasado)
@@ -3065,7 +3130,8 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
       const valores = lote.map((l) => [l.em, l.id, String(l.nome || ""), JSON.stringify(l.antes), JSON.stringify(l.depois), "carteira", new Date(t++).toISOString()]);
       _ultRec = t - 1;
       await p.mcp.callTool("Google Sheets", "append_values", { spreadsheetId: p.cfg.planilha, range: "marcas!A1", values: valores }, { cache: false });
-      _paraPlanilha.splice(0, lote.length); guardaAnotacoes(); ok = true;
+      for (const l of lote) { const i = _paraPlanilha.indexOf(l); if (i >= 0) _paraPlanilha.splice(i, 1); }
+      guardaAnotacoes(); ok = true;
       // a hora da marca passa a valer no campo: uma marca do site mais velha que chegue depois não passa por cima
       const novos = {};
       for (const l of lote) for (const g in GRUPOS) if (mudouG(l.antes, l.depois, g)) (novos[l.id] ||= {})[g] = l.em;
@@ -3073,7 +3139,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
       await p.ref.update({ aplicados: p.cfg.aplicados });
     } catch (_) {} // fica na fila: nova tentativa na próxima marca, ao voltar à aba ou em um minuto (repetida não faz mal)
     _anotando = false;
-    if (ok && _paraPlanilha.length) enviaAnotacoes();
+    if (ok && _paraPlanilha.some((l) => !l.p)) enviaAnotacoes();
   }
   async function marcasDaPlanilha(db, user) {
     let id = null;
@@ -3115,13 +3181,13 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
       if (maior === ate) return;
       const patches = new Map(), porId = new Map(state.cupons.map((c) => [c.id, c]));
       // vale a hora maior entre o que já foi lido da planilha e a do próprio cupom (marca feita na carteira)
-      const tEm = (id, gg) => { const a = aplic[id]?.[gg] || "", b = porId.get(id)?.marcaEm?.[gg] || ""; return a > b ? a : b; };
+      const tEm = (id, gg) => { const a = aplic[id]?.[gg] || "", b = emCampo(porId.get(id), gg); return a > b ? a : b; };
       for (const { l, g } of vencedoras(linhas, tEm)) {
         const c = porId.get(l.id);
         if (!c) continue;
         const f = decideGrupo({ ...marcaDe(c), ...patches.get(l.id) }, l.antes, l.depois, g);
         (aplic[l.id] ||= {})[g] = l.em;
-        if (f) { const p0 = patches.get(l.id) || {}; patches.set(l.id, { ...p0, ...f, marcaEm: { ...(c.marcaEm || {}), ...p0.marcaEm, [g]: l.em } }); }
+        if (f) patches.set(l.id, { ...patches.get(l.id), ...f, ["em" + g]: l.em });
       }
       silenciarAnuncio = true;
       try { for (const [id, patch] of patches) write(id, patch, true, true); if (patches.size) render(); } finally { silenciarAnuncio = false; }
@@ -3150,8 +3216,8 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
       if (state.deCache && data.geradoEm && state.deCache > data.geradoEm) throw new Error("guardada é mais nova");
       if (NO_SITE) {
         _sincAte = data.sincronizadoAte || null; _marcasEm = data.marcasEm && typeof data.marcasEm === "object" ? data.marcasEm : {};
-        // a hora de cada campo também vem no próprio cupom (marcaEm, gravado pela carteira)
-        for (const c of data.cupons) if (c.marcaEm) for (const g in c.marcaEm) if (c.marcaEm[g] > (_marcasEm[c.id]?.[g] || "")) (_marcasEm[c.id] ||= {})[g] = c.marcaEm[g];
+        // a hora de cada campo também vem no próprio cupom (emF/emU, gravados pela carteira)
+        for (const c of data.cupons) for (const g in GRUPOS) { const e = emCampo(c, g); if (e > (_marcasEm[c.id]?.[g] || "")) (_marcasEm[c.id] ||= {})[g] = e; }
         _leitura = typeof data.leitura === "string" && URL_PLANILHA.test(data.leitura) ? data.leitura : "";
         aplicaSite(data.cupons, _marcasEm);
       }
@@ -3370,6 +3436,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
   function salvaUrl() {
     const v = $("site-url").value.trim();
     if (v && !URL_PLANILHA.test(v)) { toast("Endereço inválido: copie o endereço do aplicativo da Web do Apps Script, que termina em /exec."); return; }
+    if (v !== siteM.url) siteM.lidoAte = ""; // outra planilha: lê desde a cópia
     siteM.url = v; siteM.erro = false;
     if (!v) siteM.fila = [];
     salvaSite(); renderQuieto();

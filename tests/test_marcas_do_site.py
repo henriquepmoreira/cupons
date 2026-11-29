@@ -94,8 +94,8 @@ class Script(unittest.TestCase):
         (self.t / "site.json").write_text(j({"planilha": "P", "aplicadoAte": "2026-11-28T10:00:00.000Z", "aplicados": {"poa--b": {"F": "2026-11-28T09:00:00.000Z"}}}))
         r = roda(self.t, self.t / "aba.json", "--banco", self.banco, "--site", self.t / "site.json", "--registrar", "--registro", self.reg)
         writes = {w["doc_id"]: json.loads(pathlib.Path(w["file_path"]).read_text()) for w in self.saida("writes.json")}
-        self.assertEqual(writes, {"poa--a": {"favorito": True, "usado": True, "usadoEm": "2026-11-28", "marcaEm": {"F": "2026-11-28T19:00:00.000Z", "U": "2026-11-28T19:05:00.000Z"}},
-                                  "poa--c": {"usado": True, "usadoEm": "2026-11-28", "marcaEm": {"U": "2026-11-28T08:00:00.000Z"}}}, r.stdout)
+        self.assertEqual(writes, {"poa--a": {"favorito": True, "usado": True, "usadoEm": "2026-11-28", "emF": "2026-11-28T19:00:00.000Z", "emU": "2026-11-28T19:05:00.000Z"},
+                                  "poa--c": {"usado": True, "usadoEm": "2026-11-28", "emU": "2026-11-28T08:00:00.000Z"}}, r.stdout)
         site = self.saida("site.json")
         self.assertEqual(site["aplicadoAte"], "2026-11-28T19:05:01.000Z")
         self.assertEqual(site["aplicados"]["poa--a"], {"F": "2026-11-28T19:00:00.000Z", "U": "2026-11-28T19:05:00.000Z"})
@@ -112,6 +112,13 @@ class Script(unittest.TestCase):
         roda(self.t, self.t / "aba.json", "--banco", self.banco, "--registro", self.reg)
         self.assertEqual(self.saida("writes.json"), [])
         self.assertEqual(self.saida("site.json")["aplicados"]["poa--a"], {"F": "2026-11-28T20:00:00.000Z"})
+
+    def test_hora_em_emF_tambem_barra(self):
+        (self.banco / "poa--a.json").write_text(json.dumps({"nome": "A", "favorito": False, "usado": False, "usadoEm": None, "emF": "2026-11-28T20:00:00.000Z"}))
+        j = json.dumps
+        (self.t / "aba.json").write_text(j({"values": [["2026-11-28T19:00:00.000Z", "poa--a", "A", j(m()), j(m(favorito=True)), "ab", "2026-11-28T21:00:00.000Z"]]}))
+        roda(self.t, self.t / "aba.json", "--banco", self.banco, "--registro", self.reg)
+        self.assertEqual(self.saida("writes.json"), [])
 
     def test_pula_as_linhas_da_carteira(self):
         j = json.dumps
@@ -135,7 +142,7 @@ class Script(unittest.TestCase):
         r = roda(self.t, self.t / "v2.json", self.t / "v1.txt", "--banco", self.banco, "--registrar", "--registro", self.reg)
         self.assertIn("não existe na carteira", r.stdout)
         writes = {w["doc_id"]: json.loads(pathlib.Path(w["file_path"]).read_text()) for w in self.saida("writes.json")}
-        self.assertEqual(writes, {"poa--b": {"usado": True, "usadoEm": "2026-11-28", "marcaEm": {"U": "2026-11-28T18:00:00.000Z"}}}, "A favoritou e desfavoritou: nada muda")
+        self.assertEqual(writes, {"poa--b": {"usado": True, "usadoEm": "2026-11-28", "emU": "2026-11-28T18:00:00.000Z"}}, "A favoritou e desfavoritou: nada muda")
         self.assertEqual(json.loads(self.reg.read_text())["sincronizadoAte"], "2026-11-28T20:00:00.000Z")
         # rodar de novo com o registro: nada entra (já chegou)
         roda(self.t, self.t / "v2.json", "--banco", self.banco, "--registro", self.reg)
