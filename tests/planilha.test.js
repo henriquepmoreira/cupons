@@ -239,6 +239,8 @@ test("estresse: a carteira e o marcas-do-site.py tomam as mesmas decisões (300 
     for (const c of alvo) fs.writeFileSync(path.join(t, "banco", "cupons", `${c.id}.json`), JSON.stringify({ nome: c.nome, ...inicio[c.id] }));
     fs.writeFileSync(path.join(t, "aba.json"), JSON.stringify({ values: valores }));
     fs.writeFileSync(path.join(t, "site.json"), JSON.stringify({ planilha: "P", aplicadoAte, aplicados }));
+    // o mesmo ponto de partida da carteira, como registro do script (ele não confia no aplicados da carteira)
+    fs.writeFileSync(path.join(t, "reg.json"), JSON.stringify({ sincronizadoAte: aplicadoAte, marcasEm: aplicados }));
     execFileSync("python3", [path.join(__dirname, "..", "scripts", "marcas-do-site.py"), path.join(t, "aba.json"), "--banco", path.join(t, "banco", "cupons"), "--site", path.join(t, "site.json"), "--registro", path.join(t, "reg.json")], { stdio: "pipe" });
     const py = Object.fromEntries(alvo.map((c) => [c.id, { ...inicio[c.id] }]));
     for (const w of JSON.parse(fs.readFileSync(path.join(t, "banco", "marcas-do-site", "writes.json"), "utf8"))) Object.assign(py[w.doc_id], JSON.parse(fs.readFileSync(w.file_path, "utf8")));
@@ -253,15 +255,22 @@ test("estresse: a carteira e o marcas-do-site.py tomam as mesmas decisões (300 
 });
 
 // carteira ligada ao Apps Script emulado pelo conector: get_values lê, append_values acrescenta
+// o get_values de verdade devolve só o intervalo pedido ("marcas!A2:G", "marcas!A40:G", "marcas!G40:G")
+function recorta(v, range) {
+  const m = /!([A-G])(\d+)(?::([A-G])\d*)?$/.exec(range || "");
+  if (!m) return v;
+  const c0 = m[1].charCodeAt(0) - 65, c1 = (m[3] || m[1]).charCodeAt(0) - 65;
+  return v.slice(Number(m[2]) - 2).map((l) => l.slice(c0, c1 + 1));
+}
 const carteiraCom = (as, cfg, extra = "") => ({
   init: `window.__userDocs = { site: ${JSON.stringify(cfg)} }; window.__chamadas = [];
     window.__mcp = { callTool: async (server, tool, input) => {
       window.__chamadas.push({ tool, input });
       if (window.__falhaAnexo && tool === "append_values") throw Object.assign(new Error("falha"), { code: "server_unavailable", retryable: true });
       if (tool === "append_values") { await window.__anexa(input.values); return { payload: { updates: { updatedRows: input.values.length } } }; }
-      return { payload: { range: input.range, values: await window.__valores() } };
+      return { payload: { range: input.range, values: await window.__valores(input.range) } };
     } }; ${extra}`,
-  antes: async (p) => { await p.exposeFunction("__valores", () => as.valores()); await p.exposeFunction("__anexa", (v) => as.anexa(v)); },
+  antes: async (p) => { await p.exposeFunction("__valores", (range) => recorta(as.valores(), range)); await p.exposeFunction("__anexa", (v) => as.anexa(v)); },
 });
 
 test("carteira: a marca feita nela vai para a planilha (o site a vê) e a leitura seguinte pula a própria linha", async () => {
@@ -549,4 +558,99 @@ test("estresse: duas abas do site com cópias diferentes: a aba da cópia velha 
   assert.equal(await (await cartao(pg, c)).locator(".heart").getAttribute("aria-pressed"), "true", "a aba velha continua com o favorito");
   assert.equal(await (await cartao(pg2, c)).locator(".heart").getAttribute("aria-pressed"), "true");
   assert.deepEqual([...pg.erros, ...pg2.erros], []);
+});
+
+test("estresse: carteira com o relógio atrasado: a linha dela chega depois da marca do site que entrou desde a última leitura", async () => {
+  const as = carrega();
+  const [a, c] = livres();
+  // relógio do computador 1 hora atrasado
+  const pg = await abrir(carteiraCom(as, { planilha: "P", aplicadoAte: "" }, "const __n = Date.now.bind(Date); Date.now = () => __n() - 3600000;"));
+  await espera(pg, 800); // primeira leitura (planilha vazia)
+  deOutro(as, [new Date().toISOString(), a, {}, { favorito: true }]); // chega depois da leitura
+  const rec = as.valores()[0][6];
+  await (await cartao(pg, c)).locator(".heart").click();
+  await espera(pg, 1500);
+  const minha = as.valores().find((l) => l[5] === "carteira");
+  assert.ok(minha, "a carteira anotou");
+  assert.ok(minha[6] > rec, `a chegada da carteira (${minha[6]}) vem depois da do site (${rec}): quem já leu a do site, lendo dela em diante, acha a da carteira`);
+  // e um aparelho que leu até a marca do site acha a da carteira (corte com a folga de 15 min)
+  const desde = new Date(Date.parse(rec) - 15 * 60000).toISOString();
+  assert.ok(as.get({ desde }).marcas.some((m) => m.id === c.id));
+  assert.deepEqual(pg.erros, []);
+});
+
+test("estresse: a carteira lê só o fim da planilha depois da primeira leitura (e tudo de novo se linhas sumirem)", async () => {
+  const as = carrega();
+  const [a, b] = livres();
+  deOutro(as, ...Array.from({ length: 60 }, (_, i) => [new Date(Date.now() - 600000 + i).toISOString(), a, {}, { favorito: i % 2 === 0 }]));
+  const pg = await abrir(carteiraCom(as, { planilha: "P", aplicadoAte: "" }));
+  await espera(pg, 1000);
+  deOutro(as, [new Date().toISOString(), b, {}, { favorito: true }]);
+  await sincroniza(pg); await espera(pg, 1000);
+  const leituras = (await pg.evaluate(() => window.__chamadas)).filter((x) => x.tool === "get_values").map((x) => x.input.range);
+  assert.equal(leituras[0], "marcas!A2:G");
+  assert.ok(leituras.slice(1).every((r) => r !== "marcas!A2:G"), `só o fim: ${leituras}`);
+  assert.equal(await (await cartao(pg, b)).locator(".heart").getAttribute("aria-pressed"), "true", "a marca nova chegou");
+  // alguém apagou 50 linhas à mão: a leitura do fim volta vazia e a carteira lê a aba inteira de novo
+  as.linhas().splice(1, 50);
+  const c3 = livres()[2];
+  deOutro(as, [new Date().toISOString(), c3, {}, { favorito: true }]);
+  await sincroniza(pg); await espera(pg, 1500);
+  assert.equal(await (await cartao(pg, c3)).locator(".heart").getAttribute("aria-pressed"), "true", "depois de linhas apagadas");
+  assert.deepEqual(pg.erros, []);
+});
+
+
+test("estresse: linha da carteira com o relógio adiantado (chegada no futuro) não faz o site parar de ler as marcas novas", async () => {
+  const as = carrega();
+  const [a, b] = livres();
+  const futuro = new Date(Date.now() + 90 * 60000).toISOString(); // carteira 90 minutos adiantada
+  as.anexa([[futuro, a.id, a.nome, JSON.stringify(N), JSON.stringify({ ...N, favorito: true }), "carteira", futuro]]);
+  const pg = await abrir({ site: true, semBanco: true, snapshot: snapshot(), init: comPlanilha(), antes: (p) => ligar(p, as) });
+  await espera(pg, 300);
+  assert.equal(await (await cartao(pg, a)).locator(".heart").getAttribute("aria-pressed"), "true");
+  deOutro(as, [new Date().toISOString(), b, {}, { favorito: true }]); // chega agora, pelo relógio do Google
+  await sincroniza(pg); await espera(pg, 300);
+  assert.equal(await (await cartao(pg, b)).locator(".heart").getAttribute("aria-pressed"), "true", "a marca que chegou depois também");
+  assert.deepEqual(pg.erros, []);
+});
+
+test("estresse: gravação da outra carteira que chega depois da confirmação desta, com hora menor, também é corrigida", async () => {
+  const as = carrega();
+  const a = livres()[0];
+  const pg = await abrir({ ...carteiraCom(as, { planilha: "P", aplicadoAte: "" }) });
+  await espera(pg, 500);
+  await (await cartao(pg, a)).locator('[data-act="use"]').click();
+  await espera(pg, 3000); // o banco já confirmou a gravação desta carteira
+  const emU = await pg.evaluate(() => window.__escritas.at(-1).patch.emU);
+  // a da outra carteira (relógio atrasado, sem ter visto), mais lenta, chega agora e passa por cima
+  await pg.evaluate(([id, em]) => {
+    Object.assign(window.__docs.find((d) => d.id === id), { usado: false, usadoEm: null, emU: new Date(Date.parse(em) - 3600000).toISOString() });
+    window.__escritas.length = 0; window.__snap();
+  }, [a.id, emU]);
+  await espera(pg, 5000);
+  const novas = await pg.evaluate(() => window.__escritas.map((e) => e.patch));
+  assert.ok(novas.some((p) => p.usado === true && p.emU === emU), `regravou a marca de hora maior: ${JSON.stringify(novas)}`);
+  assert.deepEqual(pg.erros, []);
+});
+
+test("estresse: banco para trás de uma carteira (gravação concorrente, a outra fechou): a carteira confere pela planilha e corrige", async () => {
+  const as = carrega();
+  const [a, b] = livres();
+  const t = Date.now();
+  const em1 = new Date(t - 5000).toISOString(), em2 = new Date(t - 4000).toISOString();
+  // a outra carteira marcou a como usado (em2) e b como favorito; no banco ficou a gravação mais velha (em1) de a, e b certo
+  as.anexa([
+    [em1, a.id, a.nome, JSON.stringify(N), JSON.stringify({ ...N, usado: true, usadoEm: "2026-11-29" }), "carteira", em1],
+    [em2, a.id, a.nome, JSON.stringify({ ...N, usado: true, usadoEm: "2026-11-29" }), JSON.stringify(N), "carteira", em2],
+    [em2, b.id, b.nome, JSON.stringify(N), JSON.stringify({ ...N, favorito: true }), "carteira", em2],
+  ]);
+  const pg = await abrir({ ...carteiraCom(as, { planilha: "P", aplicadoAte: "" }, `window.__docs = window.__docs.map((x) => x.id === ${JSON.stringify(a.id)} ? { ...x, usado: true, usadoEm: "2026-11-29", emU: ${JSON.stringify(em1)} } : x.id === ${JSON.stringify(b.id)} ? { ...x, favorito: true, emF: ${JSON.stringify(em2)} } : x);`), prefs: { status: "todos" } });
+  await espera(pg, 1500);
+  const esc = await pg.evaluate(() => window.__escritas.map((e) => [e.id, e.patch]));
+  assert.deepEqual(esc.filter(([id]) => id === a.id).map(([, p]) => p), [{ usado: false, usadoEm: null, emU: em2 }], "a: grava a marca mais nova da planilha");
+  assert.equal(esc.filter(([id]) => id === b.id).length, 0, "b: o banco já está certo");
+  assert.equal(await (await cartao(pg, a)).evaluate((x) => x.classList.contains("is-used")), false);
+  assert.equal(as.valores().length, 3, "a correção não vira linha nova");
+  assert.deepEqual(pg.erros, []);
 });

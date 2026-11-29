@@ -91,6 +91,8 @@ class Script(unittest.TestCase):
             ["x", "quebrada"],
         ]}
         (self.t / "aba.json").write_text(j(valores))
+        # b já está na carteira (com a hora no cupom, como ela grava)
+        (self.banco / "poa--b.json").write_text(j({"nome": "B", "favorito": True, "usado": False, "usadoEm": None, "emF": "2026-11-28T09:00:00.000Z"}))
         (self.t / "site.json").write_text(j({"planilha": "P", "aplicadoAte": "2026-11-28T10:00:00.000Z", "aplicados": {"poa--b": {"F": "2026-11-28T09:00:00.000Z"}}}))
         r = roda(self.t, self.t / "aba.json", "--banco", self.banco, "--site", self.t / "site.json", "--registrar", "--registro", self.reg)
         writes = {w["doc_id"]: json.loads(pathlib.Path(w["file_path"]).read_text()) for w in self.saida("writes.json")}
@@ -121,6 +123,8 @@ class Script(unittest.TestCase):
         self.assertEqual(self.saida("writes.json"), [])
 
     def test_pula_as_linhas_da_carteira(self):
+        # o banco já tem a marca da carteira (sem a hora, como nas versões antigas): nada a decidir nem a conferir
+        (self.banco / "poa--a.json").write_text(json.dumps({"nome": "A", "favorito": True, "usado": False, "usadoEm": None}))
         j = json.dumps
         (self.t / "aba.json").write_text(j({"values": [
             ["2026-11-28T19:00:00.000Z", "poa--a", "A", j(m()), j(m(favorito=True)), "carteira", "2099-01-01T00:00:00.000Z"],
@@ -129,6 +133,33 @@ class Script(unittest.TestCase):
         roda(self.t, self.t / "aba.json", "--banco", self.banco, "--registrar", "--registro", self.reg)
         self.assertEqual([w["doc_id"] for w in self.saida("writes.json")], ["poa--b"])
         self.assertEqual(json.loads(self.reg.read_text())["sincronizadoAte"], "2026-11-28T19:01:01.000Z", "a hora da carteira não entra no corte")
+
+    def test_confere_o_banco_pelas_linhas_da_carteira(self):
+        # a: no banco ficou a gravação mais velha (emU 10:00) de duas carteiras; a linha das 10:01 desmarcou
+        (self.banco / "poa--a.json").write_text(json.dumps({"nome": "A", "favorito": False, "usado": True, "usadoEm": "2026-11-28", "emU": "2026-11-28T10:00:00.000Z"}))
+        (self.banco / "poa--b.json").write_text(json.dumps({"nome": "B", "favorito": True, "usado": False, "usadoEm": None, "emF": "2026-11-28T10:05:00.000Z"}))
+        j = json.dumps
+        (self.t / "aba.json").write_text(j({"values": [
+            ["2026-11-28T10:00:00.000Z", "poa--a", "A", j(m()), j(m(usado=True, usadoEm="2026-11-28")), "carteira", "2026-11-28T10:00:01.000Z"],
+            ["2026-11-28T10:01:00.000Z", "poa--a", "A", j(m(usado=True, usadoEm="2026-11-28")), j(m()), "carteira", "2026-11-28T10:01:01.000Z"],
+            # b: linha mais velha que a hora no cupom, nada a fazer
+            ["2026-11-28T10:02:00.000Z", "poa--b", "B", j(m(favorito=True)), j(m()), "carteira", "2026-11-28T10:02:01.000Z"],
+        ]}))
+        roda(self.t, self.t / "aba.json", "--banco", self.banco, "--registro", self.reg)
+        writes = {w["doc_id"]: json.loads(pathlib.Path(w["file_path"]).read_text()) for w in self.saida("writes.json")}
+        self.assertEqual(writes, {"poa--a": {"usado": False, "usadoEm": None, "emU": "2026-11-28T10:01:00.000Z"}})
+
+    def test_aplicados_da_carteira_sem_o_banco_nao_valem(self):
+        # a carteira pediu a gravação (e já anotou em aplicados), mas a exportação pegou o banco antes de ela chegar
+        (self.banco / "poa--a.json").write_text(json.dumps({"nome": "A", "favorito": False, "usado": False, "usadoEm": None, "emU": "2026-11-28T09:00:00.000Z"}))
+        j = json.dumps
+        (self.t / "aba.json").write_text(j({"values": [
+            ["2026-11-28T10:00:00.000Z", "poa--a", "A", j(m()), j(m(usado=True, usadoEm="2026-11-28")), "ab", "2026-11-28T10:00:01.000Z"]]}))
+        (self.t / "site.json").write_text(j({"planilha": "P", "aplicadoAte": "2026-11-28T10:00:01.000Z", "aplicados": {"poa--a": {"U": "2026-11-28T10:00:00.000Z"}}}))
+        roda(self.t, self.t / "aba.json", "--banco", self.banco, "--site", self.t / "site.json", "--registrar", "--registro", self.reg)
+        writes = {w["doc_id"]: json.loads(pathlib.Path(w["file_path"]).read_text()) for w in self.saida("writes.json")}
+        self.assertEqual(writes, {"poa--a": {"usado": True, "usadoEm": "2026-11-28", "emU": "2026-11-28T10:00:00.000Z"}}, "aplica: o banco não tem")
+        self.assertEqual(self.saida("site.json")["aplicadoAte"], "2026-11-28T10:00:01.000Z", "o documento da carteira não anda para trás")
 
     def test_arquivo_do_enviar_marcas_versoes_1_e_2(self):
         v2 = {"tipo": "cupons-em-dobro/marcas-do-site", "versao": 2, "exportadoEm": "2026-11-28T20:00:00.000Z", "copiaDe": "2026-11-28",

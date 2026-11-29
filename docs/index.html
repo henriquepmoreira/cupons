@@ -2233,7 +2233,10 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
       let mudou = recarregaSite();
       const linhas = d.marcas.map(linhaDe).filter(Boolean);
       for (const l of linhas) viu(l.em);
-      for (const m of d.marcas) if (typeof m?.recebido === "string" && m.recebido > siteM.lidoAte) siteM.lidoAte = m.recebido;
+      // nunca depois do relógio deste aparelho: a carteira com o relógio adiantado anota linhas com chegada no
+      // futuro, e o site deixava de ler as que chegavam depois (pelo relógio do Google) até a próxima publicação
+      const agora = new Date(Date.now()).toISOString();
+      for (const m of d.marcas) if (typeof m?.recebido === "string" && m.recebido > siteM.lidoAte) siteM.lidoAte = m.recebido < agora ? m.recebido : agora;
       for (const { l, g } of vencedoras(linhas, emDe)) {
         const c = state.cupons.find((x) => x.id === l.id);
         if (!c) continue;
@@ -2893,15 +2896,18 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     for (const [k, m] of _minhas) {
       const c = porId.get(m.id), dEm = emCampo(c, m.g);
       const igual = c && GRUPOS[m.g].every((x) => marcaDe(c)[x] === m.v[x]);
-      if (!c || dEm > m.em || (dEm === m.em && igual) || m.n >= 5) { _minhas.delete(k); continue; } // outra mais nova, confirmada ou desistiu
-      if (agora - m.t < 2000) continue; // a gravação desta carteira ainda pode estar a caminho
+      // confirmada no banco: continua de olho por 15 s, porque a gravação da outra carteira, feita ao mesmo tempo, pode
+      // chegar depois e passar por cima com hora menor (antes, esta desistia ao ver a própria e a outra ficava)
+      const confirmada = dEm === m.em && igual;
+      if (!c || dEm > m.em || (confirmada && agora - m.t > 15000) || m.n >= 5) { _minhas.delete(k); continue; } // outra mais nova, confirmada ou desistiu
+      if (confirmada || agora - m.t < 2000) continue; // confirmada, ou a gravação desta carteira ainda pode estar a caminho
       const p = patches.get(m.id) || {};
       Object.assign(p, m.v); p["em" + m.g] = m.em;
       patches.set(m.id, p); m.n++;
     }
     for (const [id, p] of patches) write(id, p, true, true);
     if (patches.size) renderQuieto();
-    else if (_minhas.size) { clearTimeout(_reafirmaTimer); _reafirmaTimer = setTimeout(reafirma, 2200); } // ainda esperando confirmação
+    if (_minhas.size) { clearTimeout(_reafirmaTimer); _reafirmaTimer = setTimeout(reafirma, 2200); } // ainda esperando ou de olho
   }
   // Se o banco recusar, a tela volta ao que era (antes, o coração ficava marcado e o cupom "usado" sumia
   // da lista sem ter sido gravado; o leitor de tela ouvia um estado que não existia)
@@ -3110,6 +3116,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
   }
   let _planilha = null; // { mcp, ref, cfg }
   let _ultRec = 0; // maior "recebido" visto na planilha (as linhas da carteira vêm depois dele)
+  let _lidas = 0, _leituras = 0; // linhas da aba já lidas nesta abertura (a próxima leitura começa perto do fim)
   // junta dois mapas aplicados ({ id: { F|U: em } }), ficando com a hora maior de cada campo
   function juntaAplic(a, b) {
     const r = JSON.parse(JSON.stringify(a || {}));
@@ -3164,6 +3171,12 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     let ok = false;
     try {
       // hora de chegada depois de tudo o que já está na planilha (o relógio do computador pode estar atrasado)
+      // as que chegaram desde a última leitura também: com o relógio do computador atrasado, a linha da carteira
+      // ficava com hora de chegada antes delas, e o site, que lê do que já viu em diante, não a achava
+      try {
+        const r = await p.mcp.callTool("Google Sheets", "get_values", { spreadsheetId: p.cfg.planilha, range: `marcas!G${2 + _lidas}:G` }, { cache: false });
+        for (const [rec] of Array.isArray(r?.payload?.values) ? r.payload.values : []) { const x = Date.parse(rec); if (x > _ultRec) _ultRec = x; }
+      } catch (_) {}
       let t = Math.max(Date.now(), (Date.parse(p.cfg.aplicadoAte || "") || 0) + 1, _ultRec + 1);
       const valores = lote.map((l) => [l.em, l.id, String(l.nome || ""), JSON.stringify(l.antes), JSON.stringify(l.depois), "carteira", new Date(t++).toISOString()]);
       _ultRec = t - 1;
@@ -3204,32 +3217,47 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     if (!col || state.phase !== "ready" || state.deCache) { setTimeout(puxaPlanilha, 3000); return; } // a lista do banco ainda não chegou
     _puxando = true;
     try {
-      const r = await p.mcp.callTool("Google Sheets", "get_values", { spreadsheetId: p.cfg.planilha, range: "marcas!A2:G" }, { cache: false });
+      // depois da primeira leitura, só o fim da aba (com 20 linhas de sobra); antes, a aba inteira a cada minuto.
+      // A cada 10 leituras, a aba inteira: se alguém ordenou a planilha à mão, uma linha nova pode ter ido para o meio
+      if (++_leituras % 10 === 0) _lidas = 0;
+      const ini = Math.max(0, _lidas - 20);
+      const r = await p.mcp.callTool("Google Sheets", "get_values", { spreadsheetId: p.cfg.planilha, range: `marcas!A${2 + ini}:G` }, { cache: false });
       const valores = Array.isArray(r?.payload?.values) ? r.payload.values : [];
+      if (_lidas && valores.length < _lidas - ini) { _lidas = 0; setTimeout(puxaPlanilha, 0); return; } // linhas apagadas: lê tudo de novo
+      _lidas = ini + valores.length;
       const ate = p.cfg.aplicadoAte || "", aplic = JSON.parse(JSON.stringify(p.cfg.aplicados || {}));
-      const linhas = [];
+      const linhas = [], daCarteira = [];
       let maior = ate;
       for (const [em, id, nome, a, d, aparelho, rec] of valores) {
         const chegou = rec || em; // linhas da versão 74, sem "recebido"
         if (typeof chegou === "string") { const t = Date.parse(chegou); if (t > _ultRec) _ultRec = t; }
         if (typeof em === "string") viu(em);
-        if (aparelho === "carteira" || typeof chegou !== "string" || !(chegou > ate)) continue; // as próprias linhas: o banco já tem
+        if (aparelho === "carteira") { try { const l = linhaDe({ em, id, nome, antes: JSON.parse(a), depois: JSON.parse(d) }); if (l) daCarteira.push(l); } catch (_) {} continue; }
+        if (typeof chegou !== "string" || !(chegou > ate)) continue;
         try { const l = linhaDe({ em, id, nome, antes: JSON.parse(a), depois: JSON.parse(d) }); if (l) { linhas.push(l); if (chegou > maior) maior = chegou; } } catch (_) {}
       }
-      if (maior === ate) return;
       const patches = new Map(), porId = new Map(state.cupons.map((c) => [c.id, c]));
-      // vale a hora maior entre o que já foi lido da planilha e a do próprio cupom (marca feita na carteira)
-      const tEm = (id, gg) => { const a = aplic[id]?.[gg] || "", b = emCampo(porId.get(id), gg); return a > b ? a : b; };
+      /* Conferência: toda marca que o banco aceitou de uma carteira está na planilha. Se o banco tem hora menor que
+         a da linha mais nova de uma carteira nesse campo, ficou para trás (duas carteiras gravando juntas, uma delas
+         com a visão do banco atrasada, e a outra fechada antes de regravar): grava a marca da linha. */
+      for (const { l, g } of vencedoras(daCarteira, (id, gg) => emCampo(porId.get(id), gg))) {
+        const c = porId.get(l.id), v = valorDe(l.depois, g);
+        if (c && GRUPOS[g].some((k) => marcaDe(c)[k] !== v[k])) patches.set(l.id, { ...patches.get(l.id), ...v, ["em" + g]: l.em });
+      }
+      const conferidos = patches.size, doSite = new Set();
+      if (maior === ate && !conferidos) return;
+      // vale a hora maior entre o que já foi lido da planilha, a do próprio cupom (marca feita na carteira) e a da conferência
+      const tEm = (id, gg) => [aplic[id]?.[gg] || "", emCampo(porId.get(id), gg), patches.get(id)?.["em" + gg] || ""].sort().at(-1);
       for (const { l, g } of vencedoras(linhas, tEm)) {
         const c = porId.get(l.id);
         if (!c) continue;
         const f = decideGrupo({ ...marcaDe(c), ...patches.get(l.id) }, l.antes, l.depois, g);
         (aplic[l.id] ||= {})[g] = l.em;
-        if (f) patches.set(l.id, { ...patches.get(l.id), ...f, ["em" + g]: l.em });
+        if (f) { patches.set(l.id, { ...patches.get(l.id), ...f, ["em" + g]: l.em }); doSite.add(l.id); }
       }
       silenciarAnuncio = true;
       try { for (const [id, patch] of patches) write(id, patch, true, true); if (patches.size) render(); } finally { silenciarAnuncio = false; }
-      const n = patches.size;
+      const n = doSite.size; // só os do site (a conferência não avisa)
       // antes do snapshot: a próxima leitura não aplica de novo; junta com o que anotaPlanilha gravou no meio-tempo
       p.cfg = { ...p.cfg, aplicadoAte: maior > (p.cfg.aplicadoAte || "") ? maior : p.cfg.aplicadoAte, aplicados: juntaAplic(p.cfg.aplicados, aplic) };
       await p.ref.update({ aplicadoAte: p.cfg.aplicadoAte, aplicados: p.cfg.aplicados });
