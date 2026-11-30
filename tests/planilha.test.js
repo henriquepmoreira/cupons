@@ -769,3 +769,58 @@ test("estresse: aparelho com o relógio adiantado e linha de carteira com chegad
   assert.ok((await estado(pg)).lidoAte < futuro, "até onde leu não ficou no futuro");
   assert.deepEqual(pg.erros, []);
 });
+
+test("estresse: carteira aberta pela lista guardada, sem banco: a marca feita e a página fechada antes de o banco chegar não se perdem", async () => {
+  const as = carrega();
+  const c = livres()[0];
+  // fase 1: banco normal (a carteira guarda a lista no aparelho); fase 2: banco não responde; fase 3: volta
+  const opc = carteiraCom(as, { planilha: "P", aplicadoAte: "" }, "window.__atrasoBanco = sessionStorage.getItem('fase') === '2' ? 600000 : 0;");
+  const pg = await abrir(opc);
+  await espera(pg, 2500);
+  await pg.evaluate(() => sessionStorage.setItem("fase", "2"));
+  await pg.reload(); await pg.waitForSelector(".ticket"); await espera(pg, 300);
+  await (await cartao(pg, c)).locator(".heart").click();
+  await espera(pg, 1500);
+  await pg.evaluate(() => sessionStorage.setItem("fase", "3"));
+  await pg.reload(); await pg.waitForSelector(".ticket"); await espera(pg, 2500);
+  const esc = await pg.evaluate(() => window.__escritas.map((e) => [e.id, e.patch]));
+  assert.ok(esc.some(([id, p]) => id === c.id && p.favorito === true), `o favorito chegou ao banco: ${JSON.stringify(esc)}`);
+  assert.equal(await (await cartao(pg, c)).locator(".heart").getAttribute("aria-pressed"), "true");
+  assert.ok(as.valores().some((l) => l[1] === c.id && l[5] === "carteira"), "e à planilha");
+  assert.deepEqual(pg.erros, []);
+});
+
+test("estresse: banco que demora mais de 1 minuto a chegar: a linha da carteira ainda vai à planilha", async () => {
+  const as = carrega();
+  const c = livres()[0];
+  const opc = carteiraCom(as, { planilha: "P", aplicadoAte: "" }, "window.__atrasoBanco = sessionStorage.getItem('fase') === '2' ? 4000 : 0; if (sessionStorage.getItem('fase') === '2') { const __n = Date.now.bind(Date); const t0 = __n(); Date.now = () => __n() + (__n() - t0 > 1500 ? 90000 : 0); }");
+  const pg = await abrir(opc);
+  await espera(pg, 2500);
+  await pg.evaluate(() => sessionStorage.setItem("fase", "2"));
+  await pg.reload(); await pg.waitForSelector(".ticket"); await espera(pg, 300);
+  await (await cartao(pg, c)).locator(".heart").click(); // o relógio "pula" 90 s antes de o banco chegar
+  await espera(pg, 7000);
+  assert.ok((await pg.evaluate(() => window.__escritas)).some((e) => e.id === c.id && e.patch.favorito === true), "o banco recebeu");
+  assert.ok(as.valores().some((l) => l[1] === c.id && l[5] === "carteira"), "e a planilha também");
+  assert.deepEqual(pg.erros, []);
+});
+
+test("estresse: marca guardada sem banco, mais velha que a que outro aparelho gravou depois: não passa por cima", async () => {
+  const as = carrega();
+  const c = livres()[0];
+  const depois = new Date(Date.now() + 3600000).toISOString(); // outro aparelho desfavoritou mais tarde
+  const opc = carteiraCom(as, { planilha: "P", aplicadoAte: "" }, `window.__atrasoBanco = sessionStorage.getItem('fase') === '2' ? 600000 : 0;
+    if (sessionStorage.getItem('fase') === '3') window.__docs = window.__docs.map((x) => x.id === ${JSON.stringify(c.id)} ? { ...x, favorito: false, emF: ${JSON.stringify(depois)} } : x);`);
+  const pg = await abrir(opc);
+  await espera(pg, 2500);
+  await pg.evaluate(() => sessionStorage.setItem("fase", "2"));
+  await pg.reload(); await pg.waitForSelector(".ticket"); await espera(pg, 300);
+  await (await cartao(pg, c)).locator(".heart").click();
+  await espera(pg, 500);
+  await pg.evaluate(() => sessionStorage.setItem("fase", "3"));
+  await pg.reload(); await pg.waitForSelector(".ticket"); await espera(pg, 2500);
+  assert.deepEqual((await pg.evaluate(() => window.__escritas)).filter((e) => e.id === c.id), []);
+  assert.equal(await (await cartao(pg, c)).locator(".heart").getAttribute("aria-pressed"), "false");
+  assert.equal(await pg.evaluate(() => localStorage.getItem("cupons-em-dobro:carteira-pendentes:v1")), null, "sai da fila guardada");
+  assert.deepEqual(pg.erros, []);
+});

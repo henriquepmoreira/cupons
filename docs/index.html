@@ -2883,6 +2883,15 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
   const queues = new Map();
   // escritas feitas na lista guardada antes de o banco responder; vão ao banco assim que ele chegar
   const pendentes = [];
+  /* Guardadas também no navegador: fechar a carteira aberta pela lista guardada (sem rede) antes de o banco chegar
+     perdia a marca (banco e planilha nunca a recebiam). Ao abrir de novo, elas aparecem na lista e vão ao banco
+     depois da primeira lista dele, campo a campo, só se ainda forem as mais novas (emF/emU). Saem daqui quando o
+     banco aceita ou recusa. */
+  const PEND_KEY = "cupons-em-dobro:carteira-pendentes:v1";
+  const lePend = () => { try { const g = JSON.parse(localStorage.getItem(PEND_KEY) || "[]"); return Array.isArray(g) ? g.filter((x) => x && typeof x.k === "string" && typeof x.id === "string" && x.patch && typeof x.patch === "object") : []; } catch (_) { return []; } };
+  const gravaPend = (l) => { try { if (l.length) localStorage.setItem(PEND_KEY, JSON.stringify(l)); else localStorage.removeItem(PEND_KEY); } catch (_) {} };
+  const tiraPend = (k) => { if (k && lePend().some((y) => y.k === k)) gravaPend(lePend().filter((y) => y.k !== k)); };
+  let _pendGuardados = lePend(); // de uma abertura anterior
   // daPlanilha: gravação que veio da planilha (não volta para ela); semRedesenho: várias seguidas, um render no fim
   function write(id, patch, semRedesenho, daPlanilha) {
     if (siteMarcando()) { const c = state.cupons.find((x) => x.id === id); if (c) { marcaSite(c, patch); render(); } return; }
@@ -2908,7 +2917,12 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     if (!semRedesenho) render();
     // a linha entra na fila guardada já agora, esperando o banco: fechar a carteira com a gravação a caminho não a perde
     if (linha) anotaPlanilha(linha, true);
-    if (!col) { pendentes.push([id, patch, antes, linha]); return; }
+    if (!col) {
+      const k = Math.random().toString(36).slice(2);
+      pendentes.push([id, patch, antes, linha, k]);
+      gravaPend([...lePend(), { k, id, patch, antes, linha }]);
+      return;
+    }
     envia(id, patch, antes, linha);
   }
   /* Duas carteiras abertas que gravam o mesmo campo antes de uma ver a outra: no banco fica a que chegou por
@@ -2944,16 +2958,18 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     if (c) Object.assign(c, antes);
     return c ? ` ${c.nome} ficou como estava.` : "";
   }
-  function envia(id, patch, antes, linha) {
+  function envia(id, patch, antes, linha, k) {
     const run = async () => {
       try {
         await col.doc(id).update(patch);
+        tiraPend(k);
         if (linha) confirmaAnotacao(linha); // o banco aceitou: a linha pode ir para a planilha
       } catch (e) {
         if (e && e.code === "unavailable") {
           await new Promise((r) => setTimeout(r, 600 + Math.random() * 900));
-          try { await col.doc(id).update(patch); if (linha) confirmaAnotacao(linha); return; } catch (e2) { e = e2; }
+          try { await col.doc(id).update(patch); tiraPend(k); if (linha) confirmaAnotacao(linha); return; } catch (e2) { e = e2; }
         }
+        tiraPend(k);
         for (const g in GRUPOS) _minhas.delete(`${id}|${g}`);
         if (linha) descartaAnotacao(linha); // o banco recusou: a planilha não fica com uma marca que ele não tem
         const ficou = desfazLocal(id, antes);
@@ -3060,18 +3076,35 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     }), 1500);
   }
 
+  // as guardadas de uma abertura anterior, contra a primeira lista do banco: só os campos em que são as mais novas
+  function enviaPendGuardados() {
+    const lista = _pendGuardados; _pendGuardados = [];
+    for (const x of lista) {
+      const c = state.cupons.find((y) => y.id === x.id), p = { ...x.patch };
+      for (const g in GRUPOS) {
+        const em = p["em" + g];
+        if (em && c && emCampo(c, g) >= em) { for (const f of GRUPOS[g]) delete p[f]; delete p["em" + g]; }
+      }
+      if (!c || !Object.keys(GRUPOS).some((g) => GRUPOS[g].some((f) => f in p))) { tiraPend(x.k); continue; }
+      Object.assign(c, p);
+      const a = x.linha && _paraPlanilha.find((y) => mesmaLinha(y, x.linha));
+      if (a) { a.t = Date.now(); guardaAnotacoes(); } // a linha da planilha volta a esperar este banco
+      envia(x.id, p, x.antes, x.linha, x.k);
+    }
+  }
   async function boot() {
     const slowTimer = setTimeout(() => { state.slow = true; render(); }, 10000);
     const cache = leCache();
     if (cache && state.phase === "loading") {
       state.cupons = cache.cupons; state.deCache = cache.em; state.phase = "ready";
+      for (const x of _pendGuardados) { const c = state.cupons.find((y) => y.id === x.id); if (c) Object.assign(c, x.patch); }
       setTimeout(() => { if (state.deCache) { state.cacheLento = true; render(); } }, 1500);
       render();
     }
     const db = window.claude && window.claude.use ? await window.claude.use("db") : null;
     if (!db) { clearTimeout(slowTimer); carregaCopia("nodb"); return; }
     col = db.collection("cupons");
-    for (const [id, patch, antes, linha] of pendentes.splice(0)) envia(id, patch, antes, linha);
+    for (const [id, patch, antes, linha, k] of pendentes.splice(0)) envia(id, patch, antes, linha, k);
     window.claude.use("user").then(async (user) => {
       if (!user) return;
       // can() null = a plataforma não informou: mantém os botões e deixa a escrita decidir
@@ -3089,6 +3122,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
       if (!snap.metadata.fromCache) {
         clearTimeout(slowTimer); state.slow = false; state.phase = "ready";
         state.deCache = null; state.cacheLento = false;
+        if (_pendGuardados.length) enviaPendGuardados();
         guardaCache();
       } else if (snap.size) state.phase = "ready";
       // mudança de outro aparelho: sem anunciar o total no meio da leitura
