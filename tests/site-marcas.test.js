@@ -231,3 +231,42 @@ test("TalkBack: aviso (toast) num marco com nome e endereço inválido da planil
   await pg.fill("#site-url", ""); await pg.click("#site-url-ok"); await espera(pg, 100);
   assert.equal(await pg.getAttribute("#site-url", "aria-invalid"), "false");
 });
+
+// puxar para atualizar: o site instalado na tela inicial não tem o recarregar do navegador
+async function puxa(pg, de, ate, x = 200) {
+  const cdp = await pg.context().newCDPSession(pg);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y: de }] });
+  for (let y = de; y <= ate; y += 20) { await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y }] }); await pg.waitForTimeout(16); }
+  const texto = await pg.evaluate(() => document.querySelector(".puxar:not([hidden])")?.textContent || "");
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await cdp.detach();
+  return texto;
+}
+test("app (tela inicial): puxar a lista para baixo no topo recarrega; pouco, de lado ou rolado não", async () => {
+  const pg = await abrir({ site: true, semBanco: true, snapshot: snapshot(), data: "2026-11-28T12:00:00", app: true });
+  let recargas = 0; pg.on("framenavigated", (f) => { if (f === pg.mainFrame()) recargas++; });
+  assert.equal(await puxa(pg, 300, 360), "Puxe para atualizar", "puxada curta: só avisa");
+  await pg.waitForTimeout(500); assert.equal(recargas, 0, "puxada curta não recarrega");
+  assert.equal(await pg.evaluate(() => document.querySelector(".puxar").hidden), true, "o indicador some ao soltar");
+  await pg.evaluate(() => scrollTo(0, 400)); await pg.waitForTimeout(100);
+  await puxa(pg, 300, 520); await pg.waitForTimeout(500);
+  assert.equal(recargas, 0, "com a página rolada, é rolagem normal");
+  await pg.evaluate(() => scrollTo(0, 0)); await pg.waitForTimeout(100);
+  assert.equal(await puxa(pg, 300, 520), "Solte para atualizar");
+  await pg.waitForLoadState("load"); await pg.waitForTimeout(500);
+  assert.equal(recargas, 1, "recarregou");
+  assert.deepEqual(pg.erros, []);
+});
+test("app (tela inicial): botão Atualizar no aviso da cópia (o TalkBack não faz o gesto); fora do app, nem gesto nem botão", async () => {
+  const pg = await abrir({ site: true, semBanco: true, snapshot: snapshot(), data: "2026-11-28T12:00:00", app: true });
+  const b = pg.locator("#notice #app-atualizar");
+  assert.equal(await b.count(), 1);
+  const ax = await pg.evaluate(() => document.querySelector(".puxar")?.getAttribute("aria-hidden"));
+  assert.equal(ax, "true", "o indicador do gesto é só visual");
+  const nav = pg.waitForEvent("framenavigated");
+  await b.click(); await nav;
+  await pg.context().close();
+  const web = await abrir({ site: true, semBanco: true, snapshot: snapshot(), data: "2026-11-28T12:00:00" });
+  assert.equal(await web.locator("#app-atualizar").count(), 0, "no navegador, o recarregar dele basta");
+  assert.equal(await web.locator(".puxar").count(), 0);
+});
