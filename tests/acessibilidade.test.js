@@ -171,7 +171,8 @@ test("o foco não volta ao começo da página quando o botão tocado some", asyn
 
 test("aviso de usado é anunciado por uma região ao vivo que já estava na página", async () => {
   const pg = await abrir({ largura: 412 });
-  assert.equal(await pg.$eval("#toast", (t) => t.getAttribute("role") || t.getAttribute("aria-live")), null, "o toast nasce escondido: não pode ser a região ao vivo");
+  // o toast nasce escondido: não pode ser a região ao vivo (role=region, desde a rodada 22, é só um marco: o axe pedia um)
+  assert.ok(await pg.$eval("#toast", (t) => !["status", "alert", "log"].includes(t.getAttribute("role")) && !t.hasAttribute("aria-live")), "o toast não é região ao vivo");
   assert.equal(await pg.$eval("#sr-aviso", (e) => !e.closest("[hidden]") && e.getAttribute("role")), "status");
   const nome = await pg.$eval("#grid .ticket .tname", (h) => h.textContent);
   await pg.click("#grid .ticket [data-act=use]");

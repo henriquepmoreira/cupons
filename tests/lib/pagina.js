@@ -91,6 +91,7 @@ async function abrirNavegador() {
  * @param {string|Function} [o.init]  script rodado antes da página (window.__mcp, window.__userDocs…)
  * @param {(pg) => Promise<void>} [o.antes]  chamado antes de abrir a página
  * @param {boolean} [o.site]      com a marca do site do Pages (a página registra sw.js, que aqui dá 404)
+ * @param {string} [o.fuso]      fuso horário do aparelho (timezoneId), ex.: "America/Sao_Paulo"
  * @param {boolean} [o.esperarCartoes]  padrão true
  * @param {boolean} [o.compacta]   abre com a lista compacta, o padrão da página (os testes usam a completa,
  *                                 que mostra todos os botões do cartão; uma preferência em o.prefs vale mais)
@@ -101,6 +102,7 @@ async function abrir(o = {}) {
   const ctx = o.contexto || await b.newContext({
     viewport: { width: o.largura || 390, height: o.altura || 844 },
     colorScheme: o.tema || "light",
+    ...(o.fuso ? { timezoneId: o.fuso } : {}), // fuso do aparelho, ex.: "America/Sao_Paulo" (sem isto, o do processo)
     ...(o.localizacao ? { geolocation: o.localizacao, permissions: ["geolocation"] } : { permissions: [] }),
   });
   const pg = await ctx.newPage();

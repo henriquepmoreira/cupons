@@ -36,6 +36,7 @@ import datetime
 import json
 import pathlib
 import sys
+from zoneinfo import ZoneInfo
 
 ORDEM = {"poa-em-dobro": 0, "tour-grande-poa": 1, "canoas-em-dobro": 2}
 FALSO_OPCIONAL = {"favorito", "usado", "maisUnidades", "verRegras"}
@@ -70,7 +71,8 @@ def main(src: str, out: str) -> None:
     cupons.sort(key=lambda c: (ORDEM.get(c.get("programa"), 9), c.get("ordem") or 999))
     saida = pathlib.Path(out)
     regras = {c["id"]: c["regras"] for c in cupons if c.get("regras")}
-    data = {"geradoEm": datetime.date.today().isoformat(), "regras": "regras.json"}
+    # dia em Porto Alegre: a sessão roda em UTC, e depois das 21h a data UTC já é a de amanhã
+    data = {"geradoEm": datetime.datetime.now(ZoneInfo("America/Sao_Paulo")).date().isoformat(), "regras": "regras.json"}
     sinc = RAIZ / "data" / "site" / "sincronizado.json"
     if sinc.exists():
         reg = json.loads(sinc.read_text(encoding="utf-8"))
