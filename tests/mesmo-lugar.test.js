@@ -88,3 +88,10 @@ test("Porto Burger do Poa e do Canoas não se juntam nem por tabela (um terceiro
   assert.ok(!(doTour.includes("poa-em-dobro--porto-burger") && doTour.includes("canoas-em-dobro--porto-burger")), "Poa e Canoas juntos por tabela");
   assert.deepEqual(pg.erros, []);
 });
+
+test("sugestão de uso compara com este cartão: dois do Tour na mesma unidade não dão \"vencem quase juntos\"", async () => {
+  const pg = await abrir({ data: "2026-11-20T12:00:00" });
+  await busca(pg, "Spoleto");
+  const sug = await pg.$eval('.ticket[data-id="poa-em-dobro--spoleto"] [data-outros] .sug', (e) => e.querySelector("[aria-hidden]")?.textContent || e.textContent);
+  assert.match(sug, /^Use primeiro o do Tour Grande Poa: vence em 05\/03\/27, 31 dias antes deste\./, sug);
+});

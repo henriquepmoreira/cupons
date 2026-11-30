@@ -573,3 +573,53 @@ test("site: no mapa, \"Minha localização\" marca você e \"Seguir\" acompanha 
   assert.equal(await pg.getAttribute("#mapa-seguir", "aria-pressed"), "false");
   assert.equal(await pg.evaluate(() => window.__parou), 7, "parou de acompanhar o GPS");
 });
+
+// cupom de teste (uma unidade, ou três com horários diferentes) no lugar do primeiro do Poa
+const comHorarios = (horarios, outras) => (docs) => {
+  const c = docs.find((d) => d.programa === "poa-em-dobro" && !d.usado);
+  Object.assign(c, { nome: "Teste Horas", usado: false, favorito: true, feriados: true, datasComemorativas: true, horarios,
+    unidade: { endereco: "Rua A, 1", bairro: "Centro Histórico", cidade: "Porto Alegre" }, outrasUnidades: outras || [] });
+  return docs;
+};
+async function cartaoTeste(pg) { await busca(pg, "Teste Horas"); return pg.$eval("#grid .ticket .tags .tag [aria-hidden]", (e) => e.textContent); }
+
+test("de madrugada, a faixa de ontem que passa da meia-noite: o cartão diz \"Agora · até\" (também no dia seguinte ao fim do plano)", async () => {
+  // sexta 18:00–04:00, nada no sábado; sábado 01:30
+  let pg = await abrir({ data: "2026-11-28T01:30:00", ajustar: comHorarios({ sex: "18:00 - 04:00" }) });
+  assert.equal(await cartaoTeste(pg), "Agora · até 04:00");
+  await pg.context().close();
+  // segunda 05/04/2027 é o último dia do Poa: terça 01:00 ainda vale pela faixa de segunda (como o "Vale agora")
+  pg = await abrir({ data: "2027-04-06T01:00:00", ajustar: comHorarios({ seg: "18:00 - 02:00", ter: "18:00 - 02:00" }) });
+  await busca(pg, "Teste Horas");
+  const tags = await pg.$$eval(`#grid .ticket .tags .tag [aria-hidden]`, (es) => es.map((e) => e.textContent));
+  assert.equal(tags[0], "Agora · até 02:00");
+  assert.match(tags[1], /^Plano vencido/);
+  await pg.context().close();
+});
+
+test("\"até\" de quem vale agora: a faixa que termina mais tarde, e \"até 00:00\" vale à meia-noite", async () => {
+  // três unidades: 11:00–14:30, 11:00–18:00 e 18:00–23:00; às 12:00 vale até 18:00 (bloco "Valendo agora")
+  let pg = await abrir({ data: "2026-12-04T12:00:00", compacta: true, ajustar: (docs) => comHorarios({ sex: "18:00 - 23:00" }, [
+    { endereco: "Rua B, 2", bairro: "Moinhos de Vento", cidade: "Porto Alegre", horarios: { sex: "11:00 - 18:00" } },
+    { endereco: "Rua C, 3", bairro: "Bom Fim", cidade: "Porto Alegre", horarios: { sex: "11:00 - 14:30" } }])(docs.map((d) => ({ ...d, favorito: false }))) });
+  const item = await pg.$eval('#agora [data-agora="' + (await pg.evaluate(() => window.__docs.find((d) => d.nome === "Teste Horas").id)) + '"] .det2 [aria-hidden]', (e) => e.textContent);
+  assert.equal(item, "até 18:00");
+  await pg.context().close();
+  // quinta 17:00–00:00; sexta 00:00 ainda vale (o minuto final), como no "Vale agora"
+  pg = await abrir({ data: "2026-12-04T00:00:00", ajustar: comHorarios({ qui: "17:00 - 00:00", sex: "17:00 - 00:00" }) });
+  assert.equal(await cartaoTeste(pg), "Agora · até 00:00");
+});
+
+test("\"Ver todos que valem agora\" com a situação Todos mostra o total do bloco (sem os usados)", async () => {
+  const pg = await abrir({ data: "2026-12-04T19:30:00", prefs: { lista: "completa", status: "todos" }, ajustar: (docs) => {
+    // um usado com horário que vale agora
+    const u = docs.find((d) => d.programa === "tour-grande-poa" && d.horarios?.sex);
+    Object.assign(u, { usado: true, usadoEm: "2026-11-30" });
+    return docs;
+  } });
+  const bloco = numero(await texto(pg, "#agora-h .n"));
+  await pg.click('[data-agora-act="todos"]');
+  await espera(pg, 200);
+  assert.equal(numero(await texto(pg, "#result-count")), bloco);
+  assert.equal(await pg.$$eval("#grid .ticket.is-used", (t) => t.length), 0);
+});
