@@ -1557,6 +1557,17 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
       perto: state.perto && state.geo ? (a, b) => (distDe(a)?.km ?? 1e9) - (distDe(b)?.km ?? 1e9) || byApp(a, b)
         : ordemGuardada() ? ((r) => (a, b) => (r.get(a.id) ?? 1e9) - (r.get(b.id) ?? 1e9) || byApp(a, b))(ordemGuardada()) : byApp,
     }[state.sort] || byApp;
+    // Com busca, na ordem padrão, o nome do estabelecimento vem antes: "porto burger" acha 52 cupons (porto de Porto
+    // Alegre, burger das hamburguerias) e o Porto Burger era o nono. Faixas: nome igual à busca, nome com todas as
+    // palavras, com algumas, e o resto; dentro de cada faixa, a ordem de sempre.
+    if (words.length && (state.sort === "app" || state.sort === "recentes")) {
+      const alts = alternativas(words).alts, q = nomeBase(state.q).join(" ");
+      const nota = new Map(list.map((c) => {
+        const n = norm(c.nome), k = alts.filter((xs) => xs.some((x) => n.includes(x))).length;
+        return [c, q && nomeBase(c.nome).join(" ") === q ? 3 : k === alts.length ? 2 : k ? 1 : 0];
+      }));
+      return list.sort((a, b) => nota.get(b) - nota.get(a) || cmp(a, b));
+    }
     return list.sort(cmp);
   }
   const activeFilterCount = () => state.categorias.size + (state.ganhe ? 1 : 0) + (state.regras ? 1 : 0) + (state.quando ? 1 : 0) + (state.data ? 1 : 0) + (state.raio && state.perto ? 1 : 0) + state.aceita.size + state.turnos.size + state.shoppings.size + state.cidades.size + state.tipos.size + state.comods.size + state.dias.size + state.bairros.size;

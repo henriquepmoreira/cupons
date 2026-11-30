@@ -1,7 +1,7 @@
 // Comodidades (aviso "só Tour", atalhos Pet e Kids) e largura no celular.
 const { test, after } = require("node:test");
 const assert = require("node:assert/strict");
-const { abrir, fechar, aba, fecharFiltros, texto, numero, espera, busca } = require("./lib/pagina");
+const { abrir, fechar, aba, fecharFiltros, texto, numero, espera, busca, abrirFiltros } = require("./lib/pagina");
 
 after(fechar);
 
@@ -279,4 +279,23 @@ test("busca com erro de digitação que dava lista vazia acha o cupom", async ()
   await busca(pg, "pizza zzzzqq");
   assert.equal(await pg.$$eval("#grid .ticket", (t) => t.length), 0, "palavra sem nada parecido continua sem resultado");
   assert.deepEqual(pg.erros, []);
+});
+
+// pedido do dono (30/11/2026): com busca, o nome do estabelecimento vem antes ("Porto Burger" era o nono de 52)
+test("busca prioriza o nome: igual à busca primeiro, depois nomes com todas as palavras, depois o resto", async () => {
+  const pg = await abrir({ prefs: { lista: "completa" } });
+  await busca(pg, "Porto Burger");
+  const nomes = await pg.$$eval("#grid .ticket .tname", (t) => t.map((x) => x.textContent.trim()));
+  assert.ok(nomes.length > 10, "a busca continua achando os outros");
+  const iguais = nomes.filter((n) => n === "Porto Burger").length;
+  assert.ok(iguais >= 1);
+  assert.deepEqual(nomes.slice(0, iguais), Array(iguais).fill("Porto Burger"), `os Porto Burger primeiro: ${nomes.slice(0, 4)}`);
+  const norm = (s) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/burguer/g, "burger");
+  const comTodas = nomes.map((n) => /porto/.test(norm(n)) && /burger/.test(norm(n)));
+  const ult = comTodas.lastIndexOf(true), prim = comTodas.indexOf(false);
+  assert.ok(prim === -1 || ult < prim, "nomes com as duas palavras antes dos outros");
+  // com outra ordem escolhida, vale a ordem escolhida
+  await abrirFiltros(pg); await pg.selectOption("#sort", "az"); await espera(pg, 150); await fecharFiltros(pg);
+  const az = await pg.$$eval("#grid .ticket .tname", (t) => t.map((x) => x.textContent.trim()));
+  assert.deepEqual(az, [...az].sort((a, b) => a.localeCompare(b, "pt-BR", { sensitivity: "base" })), "A–Z continua A–Z");
 });
