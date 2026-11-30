@@ -824,3 +824,20 @@ test("estresse: marca guardada sem banco, mais velha que a que outro aparelho gr
   assert.equal(await pg.evaluate(() => localStorage.getItem("cupons-em-dobro:carteira-pendentes:v1")), null, "sai da fila guardada");
   assert.deepEqual(pg.erros, []);
 });
+
+test("estresse: marca feita na mesma abertura, antes de o banco chegar, mais velha que a do banco: não passa por cima", async () => {
+  const as = carrega();
+  const c = livres()[0];
+  const depois = new Date(Date.now() + 3600000).toISOString(); // outro aparelho desfavoritou depois (hora maior)
+  const opc = carteiraCom(as, { planilha: "P", aplicadoAte: "" }, `window.__atrasoBanco = sessionStorage.getItem('fase') === '2' ? 2500 : 0;
+    if (sessionStorage.getItem('fase') === '2') window.__docs = window.__docs.map((x) => x.id === ${JSON.stringify(c.id)} ? { ...x, favorito: false, emF: ${JSON.stringify(depois)} } : x);`);
+  const pg = await abrir(opc);
+  await espera(pg, 2500);
+  await pg.evaluate(() => sessionStorage.setItem("fase", "2"));
+  await pg.reload(); await pg.waitForSelector(".ticket"); await espera(pg, 200);
+  await (await cartao(pg, c)).locator(".heart").click(); // ainda sem banco
+  await espera(pg, 4000);
+  assert.deepEqual((await pg.evaluate(() => window.__escritas)).filter((e) => e.id === c.id).map((e) => e.patch), []);
+  assert.equal(await (await cartao(pg, c)).locator(".heart").getAttribute("aria-pressed"), "false");
+  assert.deepEqual(pg.erros, []);
+});

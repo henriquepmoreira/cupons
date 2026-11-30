@@ -3076,7 +3076,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     }), 1500);
   }
 
-  // as guardadas de uma abertura anterior, contra a primeira lista do banco: só os campos em que são as mais novas
+  // as pendentes (desta abertura ou de uma anterior), contra a primeira lista do banco: só os campos em que são as mais novas
   function enviaPendGuardados() {
     const lista = _pendGuardados; _pendGuardados = [];
     for (const x of lista) {
@@ -3104,7 +3104,10 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     const db = window.claude && window.claude.use ? await window.claude.use("db") : null;
     if (!db) { clearTimeout(slowTimer); carregaCopia("nodb"); return; }
     col = db.collection("cupons");
-    for (const [id, patch, antes, linha, k] of pendentes.splice(0)) envia(id, patch, antes, linha, k);
+    // as feitas nesta abertura, antes de o banco chegar, também esperam a primeira lista dele e só vão nos campos em
+    // que ainda são as mais novas (antes iam direto: com o relógio atrasado e sem ter visto o banco, a marca velha
+    // passava por cima de uma mais nova de outro aparelho)
+    for (const [id, patch, antes, linha, k] of pendentes.splice(0)) _pendGuardados.push({ id, patch, antes, linha, k });
     window.claude.use("user").then(async (user) => {
       if (!user) return;
       // can() null = a plataforma não informou: mantém os botões e deixa a escrita decidir
