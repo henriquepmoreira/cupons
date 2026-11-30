@@ -49,7 +49,7 @@ As verificações conferem relações ("o chip do feriado tem menos cupons que o
 | `desempenho.test.js` | com a CPU 4× mais lenta, favoritar, atualizar o banco, digitar, abrir o painel Filtros e tocar num chip ficam abaixo de 400 ms |
 | `test_sincronizar.py` | sincronização banco ↔ arquivos: sem diferença, diferença nas duas direções, cupom novo e cupom só no banco, marca com tipo errado e arquivo estragado na exportação |
 | `tamanhos.test.js` | limites de tamanho da página e dos arquivos publicados (gerados de `data/*.json`), cópia enxuta e endereço das fontes |
-| `sw.test.js` | service worker do site no Node: fontes guardadas na instalação (só o subconjunto latino), instalação sem rede para as fontes |
+| `sw.test.js` | service worker do site no Node: fontes guardadas na instalação (só o subconjunto latino), instalação sem rede para as fontes, resposta 200 que não é o arquivo não substitui o guardado, aviso de página nova repetido |
 | `test_gerar_snapshot.py` | cópia enxuta (o que sai e o que fica) e `regras.json` à parte |
 | `test_geocodificar.py` | leitura de rua e número, comparação de bairro, distância, todo endereço dos dados com coordenada |
 

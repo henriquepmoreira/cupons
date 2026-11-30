@@ -53,3 +53,46 @@ test("o endereço das fontes no service worker é o mesmo que a página pede", (
   const pagina = fs.readFileSync(path.join(RAIZ, "cupons.html"), "utf8");
   assert.match(pagina, /<link rel="stylesheet" id="fontes"[^>]*href="https:\/\/fonts\.googleapis\.com\/css2[^"]+"/, "o service worker acha o <link id=\"fontes\"> pela regex");
 });
+
+// décima primeira rodada de estresse: uma resposta 200 que não era a cópia (página de proxy, portal) tomava o lugar da
+// cópia boa guardada, e sem rede depois o site ficava sem lista
+test("resposta 200 que não é o arquivo não substitui o que está guardado", async () => {
+  const guardado = new Map(), avisos = [];
+  const resposta = (corpo) => ({ ok: true, status: 200, clone() { return resposta(corpo); }, text: async () => corpo });
+  const cache = { put: async (k, r) => { guardado.set(String(k), r); }, match: async (k) => guardado.get(String(k)), addAll: async () => {} };
+  let rede = "";
+  const ouvintes = {};
+  const self = { location: { href: BASE + "sw.js", origin: new URL(BASE).origin }, addEventListener: (t, f) => { ouvintes[t] = f; }, skipWaiting: async () => {},
+    clients: { claim: async () => {}, matchAll: async () => [{ postMessage: (m) => avisos.push(m) }] } };
+  vm.runInNewContext(fs.readFileSync(path.join(RAIZ, "scripts", "site", "sw.js"), "utf8"), { self, caches: { open: async () => cache, keys: async () => [] }, fetch: async () => resposta(rede), URL, Response: class {} });
+  const busca = async (arq) => { let p, w = Promise.resolve(); ouvintes.fetch({ request: { method: "GET", url: BASE + arq }, respondWith: (x) => { p = x; }, waitUntil: (x) => { w = x; } }); const r = await p; await w; return r; };
+  guardado.set(BASE + "snapshot.json", resposta('{"cupons":[1]}'));
+  guardado.set(BASE + "index.html", resposta('<meta name="cupons-site" content="pages">velha'));
+  rede = "<html>portal de login</html>";
+  for (const arq of ["snapshot.json", "index.html"]) await busca(arq);
+  assert.equal(await guardado.get(BASE + "snapshot.json").text(), '{"cupons":[1]}', "cópia boa continua guardada");
+  assert.match(await guardado.get(BASE + "index.html").text(), /velha/, "página boa continua guardada");
+  assert.equal(avisos.length, 0, "nada de aviso de versão nova");
+  rede = '{"cupons":[1,2]}';
+  await busca("snapshot.json");
+  assert.equal(await guardado.get(BASE + "snapshot.json").text(), '{"cupons":[1,2]}', "cópia nova de verdade é guardada");
+  assert.equal(JSON.stringify(avisos), JSON.stringify([{ tipo: "snapshot" }]));
+});
+
+// décima primeira rodada: o aviso de página nova saía enquanto a aba que a descobriu ainda carregava, e se perdia
+test("aviso de página nova é repetido para a aba que ainda estava carregando", async () => {
+  const guardado = new Map(), avisos = [], esperas = [];
+  const resposta = (corpo) => ({ ok: true, status: 200, clone() { return resposta(corpo); }, text: async () => corpo });
+  const cache = { put: async (k, r) => { guardado.set(String(k), r); }, match: async (k) => guardado.get(String(k)), addAll: async () => {} };
+  const ouvintes = {};
+  const self = { location: { href: BASE + "sw.js", origin: new URL(BASE).origin }, addEventListener: (t, f) => { ouvintes[t] = f; }, skipWaiting: async () => {},
+    clients: { claim: async () => {}, matchAll: async () => [{ postMessage: (m) => avisos.push(m.tipo) }] } };
+  vm.runInNewContext(fs.readFileSync(path.join(RAIZ, "scripts", "site", "sw.js"), "utf8"), { self, caches: { open: async () => cache, keys: async () => [] },
+    fetch: async () => resposta('<meta name="cupons-site" content="pages">nova'), URL, Response: class {}, setTimeout: (f, ms) => { esperas.push(ms); f(); } });
+  guardado.set(BASE + "index.html", resposta('<meta name="cupons-site" content="pages">velha'));
+  let p, w = Promise.resolve();
+  ouvintes.fetch({ request: { method: "GET", url: BASE }, respondWith: (x) => { p = x; }, waitUntil: (x) => { w = x; } });
+  await p; await w;
+  assert.equal(JSON.stringify(avisos), JSON.stringify(["pagina", "pagina", "pagina"]));
+  assert.ok(esperas.length === 2 && esperas.reduce((a, b) => a + b) >= 3000, "repete por uns 3 s");
+});

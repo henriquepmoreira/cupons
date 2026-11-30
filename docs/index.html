@@ -3911,7 +3911,8 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
       navigator.serviceWorker.register("sw.js").catch(() => {});
       navigator.serviceWorker.addEventListener("message", (e) => {
         const tipo = e.data && e.data.tipo;
-        if (tipo === "snapshot" && state.copiaDe !== null) carregaCopia("nodb"); // cópia nova: troca a lista na hora
+        // cópia nova: troca a lista na hora (também depois de uma cópia que falhou ao carregar e deixou a página sem lista)
+        if (tipo === "snapshot" && (state.copiaDe !== null || !state.cupons.length)) carregaCopia("nodb");
         else if (tipo === "pagina") versaoNova();
       });
       navigator.serviceWorker.startMessages(); // com addEventListener, as mensagens só chegam depois disto
