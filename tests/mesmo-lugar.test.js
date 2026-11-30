@@ -60,3 +60,18 @@ test("ao marcar como usado, o aviso diz onde ainda tem", async () => {
   assert.deepEqual(escritas.at(-1), { id: "poa-em-dobro--spoleto", patch: { usado: true, usadoEm: "2026-11-17", emU: escritas.at(-1).patch.emU } });
   assert.match(escritas.at(-1).patch.emU, /^2026-11-17T/);
 });
+
+// pares confirmados pelo dono em 30/11/2026: o mesmo lugar com nomes que a regra não junta, e nomes iguais em lugares diferentes
+test("mesmo lugar com nomes diferentes se juntam; Porto Burger do Poa e do Canoas não", async () => {
+  const pg = await abrir({ prefs: { lista: "completa", status: "todos" } });
+  const outros = async (id) => pg.evaluate((id) => { const t = document.querySelector(`.ticket[data-id="${id}"]`); return t ? !!t.querySelector("[data-outros]") : null; }, id);
+  for (const [q, id] of [["Mais1Café", "poa-em-dobro--mais1cafe"], ["Sharin", "poa-em-dobro--sharin"], ["La Chiviteria", "poa-em-dobro--la-chiviteria"],
+    ["Viva Cafeteria", "canoas-em-dobro--viva-cafeteria"], ["Pizzaria Chiaia", "canoas-em-dobro--pizzaria-chiaia"], ["Up Beer", "canoas-em-dobro--up-beer"]]) {
+    await busca(pg, q);
+    assert.equal(await outros(id), true, `${q}: "Também em…"`);
+  }
+  await busca(pg, "Porto Burger");
+  while (await pg.$("#mais:not([hidden]) #mais-btn")) { await pg.click("#mais-btn"); await espera(pg, 100); } // 53 resultados
+  assert.equal(await outros("poa-em-dobro--porto-burger"), false, "Porto Burger do Poa sozinho");
+  assert.equal(await outros("canoas-em-dobro--porto-burger"), false, "Porto Burger do Canoas (Guaíba) sozinho");
+});

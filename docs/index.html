@@ -1195,6 +1195,15 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     _grupos = { de: cs, n: cs.length, mapa };
     return mapa;
   }
+  // Confirmados pelo dono (30/11/2026): o mesmo lugar com nomes que a regra não junta (mesmo endereço, ordem trocada,
+  // "Mais1Café" sem espaços) e nomes iguais em lugares diferentes. Novo caso = um par de ids aqui.
+  const MESMO_LUGAR = [
+    ["poa-em-dobro--mais1cafe", "tour-grande-poa--mais-1-cafe-independencia"], ["poa-em-dobro--mais1cafe", "canoas-em-dobro--mais-1-cafe"],
+    ["poa-em-dobro--sharin", "tour-grande-poa--restaurante-sharin"], ["poa-em-dobro--la-chiviteria", "tour-grande-poa--la-chivi-parrilla"],
+    ["tour-grande-poa--viva-padaria", "canoas-em-dobro--viva-cafeteria"], ["tour-grande-poa--chiaia-pizzeria", "canoas-em-dobro--pizzaria-chiaia"],
+    ["tour-grande-poa--cervejaria-up-beer", "canoas-em-dobro--up-beer"],
+  ];
+  const OUTRO_LUGAR = new Set([["poa-em-dobro--porto-burger", "canoas-em-dobro--porto-burger"]].flatMap(([a, b]) => [`${a} ${b}`, `${b} ${a}`]));
   function gruposPorId(cs) {
     const ws = cs.map((c) => nomeBase(c.nome));
     const pai = cs.map((_, i) => i);
@@ -1206,9 +1215,11 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     ws.forEach((w, i) => { if (!w.length) return; const b = baldes.get(w[0]); b ? b.push(i) : baldes.set(w[0], [i]); });
     for (const b of baldes.values()) for (let x = 0; x < b.length; x++) for (let y = x + 1; y < b.length; y++) {
       const i = b[x], j = b[y];
-      if (cs[i].programa === cs[j].programa) continue;
+      if (cs[i].programa === cs[j].programa || OUTRO_LUGAR.has(`${cs[i].id} ${cs[j].id}`)) continue;
       if (prefixo(ws[i], ws[j]) || prefixo(ws[j], ws[i])) pai[raiz(i)] = raiz(j);
     }
+    const idx = new Map(cs.map((c, i) => [c.id, i]));
+    for (const [a, b] of MESMO_LUGAR) if (idx.has(a) && idx.has(b)) pai[raiz(idx.get(a))] = raiz(idx.get(b));
     const porRaiz = new Map();
     cs.forEach((c, i) => { const r = raiz(i); if (!porRaiz.has(r)) porRaiz.set(r, []); porRaiz.get(r).push(c); });
     const ids = new Map();
