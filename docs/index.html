@@ -1054,6 +1054,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     const words = String(nome).replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter(Boolean);
     const sig = words.filter((w) => !stop.has(w.toLowerCase()));
     const use = sig.length ? sig : words;
+    if (!use.length) return "?"; // nome só com espaços ou sinais
     if (use.length === 1) return use[0].slice(0, 2);
     return (use[0][0] + use[1][0]);
   }
@@ -1740,9 +1741,9 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     htmlDe($("st-fala")).textContent = ready ? `${disp.length} disponíveis, ${disp.filter((c) => c.favorito).length} favoritos, ${all.length - disp.length} usados` : "";
 
     const words = norm(state.q).split(/\s+/).filter(Boolean);
-    const counts = {};
+    const counts = Object.create(null);
     for (const c of all) if (passes(c, "programa") && matchesSearch(c, words)) counts[c.programa] = (counts[c.programa] || 0) + 1;
-    const totals = {};
+    const totals = Object.create(null);
     for (const c of all) totals[c.programa] = (totals[c.programa] || 0) + 1;
     renderPlanos(ready, disp);
     htmlDe($("programs")).innerHTML = PROGRAMAS.map((p) => {
@@ -1992,7 +1993,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     const semFiltro = (campo, fn) => { const salvo = state[campo], s0 = semAtivo; state[campo] = null; semAtivo = campo; try { return fn(); } finally { state[campo] = salvo; semAtivo = s0; } };
     const aba = state.abaFiltros;
     if (aba === "oque") {
-      const catCount = {};
+      const catCount = Object.create(null);
       for (const c of baseDe("categoria")) catCount[c.categoria] = (catCount[c.categoria] || 0) + 1;
       const cats = [...new Set(state.cupons.map((c) => c.categoria).filter(Boolean))].sort(collator.compare);
       chipsEm($("f-cat")).innerHTML = cats.length
@@ -2028,13 +2029,13 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
         `<button type="button" class="fchip" data-turno="${id}" aria-pressed="${state.turnos.has(id)}">${duplo(`${nome} · ${vis}`, `${nome}, ${fala}`)} <span class="n">${nCupons(count("turno", (c) => valeNoTurno(c, id)))}</span></button>`).join("");
     }
     if (aba === "onde") {
-      const shopCount = {};
+      const shopCount = Object.create(null);
       for (const c of baseDe("shopping")) for (const x of shoppingsDe(c)) shopCount[x] = (shopCount[x] || 0) + 1;
       const shops = [...new Set(state.cupons.flatMap(shoppingsDe))].sort(collator.compare);
       chipsEm($("f-shopping")).innerHTML = shops.length
         ? shops.map((x) => `<button type="button" class="fchip" data-shopping="${esc(x)}" aria-pressed="${state.shoppings.has(x)}">${esc(x)} <span class="n">${nCupons(shopCount[x] || 0)}</span></button>`).join("")
         : '<span class="fnote">Nenhum endereço de shopping cadastrado ainda.</span>';
-      const cidCount = {};
+      const cidCount = Object.create(null);
       for (const c of baseDe("cidade")) for (const cid of cidadesDe(c)) cidCount[cid] = (cidCount[cid] || 0) + 1;
       const cidades = [...new Set(state.cupons.flatMap(cidadesDe))].sort(collator.compare);
       chipsEm($("f-cidade")).innerHTML = cidades.length
@@ -2058,7 +2059,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     }
     if (aba === "onde") {
       // bairros: com cidade marcada, só os dela (e os já marcados, para poder desmarcar)
-      const bCount = {}, bInfo = {};
+      const bCount = Object.create(null), bInfo = Object.create(null); // sem protótipo: um nome "constructor" nos dados não colide
       for (const c of state.cupons) for (const x of unidadesDe(c)) { const k = chaveBairro(x); if (k) bInfo[k] = x; }
       for (const c of baseDe("bairro")) for (const k of new Set(unidadesDe(c).map(chaveBairro).filter(Boolean))) bCount[k] = (bCount[k] || 0) + 1;
       const bairros = Object.keys(bInfo)
@@ -2069,16 +2070,16 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
         : '<span class="fnote">Nenhum endereço cadastrado ainda.</span>';
     }
     if (aba === "oque") {
-      const tipoCount = {};
+      const tipoCount = Object.create(null);
       for (const c of baseDe("tipo")) for (const t of c.categoriasApp || []) tipoCount[t] = (tipoCount[t] || 0) + 1;
       const tipos = [...new Set(state.cupons.flatMap((c) => c.categoriasApp || []))].sort(collator.compare);
       chipsEm($("f-tipo")).innerHTML = tipos.length
         ? tipos.map((t) => `<button type="button" class="fchip" data-tipo="${esc(t)}" aria-pressed="${state.tipos.has(t)}">${esc(t)} <span class="n">${nCupons(tipoCount[t] || 0)}</span></button>`).join("")
         : '<span class="fnote">Nenhuma categoria do app cadastrada ainda.</span>';
-      const comodCount = {};
+      const comodCount = Object.create(null);
       for (const c of baseDe("comod")) for (const t of comodSet(c)) comodCount[t] = (comodCount[t] || 0) + 1;
       const pos = (t) => { const i = COMOD_ORDEM.indexOf(t); return i < 0 ? 99 : i; };
-      const comodProgs = {};
+      const comodProgs = Object.create(null);
       for (const c of state.cupons) for (const t of comodSet(c)) (comodProgs[t] ||= new Set()).add(c.programa);
       const progsComCupom = PROGRAMAS.filter((p) => state.cupons.some((c) => c.programa === p.id));
       const comods = [...new Set(state.cupons.flatMap((c) => [...comodSet(c)]))].sort((a, b) => pos(a) - pos(b) || collator.compare(a, b));
@@ -3026,13 +3027,37 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); }
     return `${(h >>> 0).toString(36)}.${t.length}`;
   }
+  /* Cada cupom que chega (banco, lista guardada, cópia publicada) passa por aqui: um campo com o tipo errado
+     (nome numérico, horário que não é texto, lista que não é lista) derrubava o desenho da página inteira.
+     Campo estragado vale como ausente; os que faltam continuam faltando. Sem id em texto, o cupom sai. */
+  const _txt = (v) => (typeof v === "string" ? v : null), _txts = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string") : []);
+  const _obj = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+  const _horN = (h) => (h == null ? h : _obj(h) ? Object.fromEntries(Object.entries(h).filter(([k, v]) => DIAS.includes(k) && typeof v === "string")) : {});
+  const _uni = (u) => (_obj(u) ? { ...u, bairro: _txt(u.bairro), endereco: _txt(u.endereco), cidade: _txt(u.cidade),
+    ...("horarios" in u ? { horarios: _horN(u.horarios) } : {}), ...("comodidades" in u ? { comodidades: _txts(u.comodidades) } : {}) } : null);
+  function normaliza(c) {
+    if (!_obj(c) || typeof c.id !== "string" || !Object.hasOwn(PROG, c.programa)) return null; // programa sem entrada em PROGRAMAS: não há como mostrar
+    const o = { ...c, nome: typeof c.nome === "string" ? c.nome : "",
+      ordem: Number.isFinite(c.ordem) ? c.ordem : 1e6, favorito: c.favorito === true, usado: c.usado === true,
+      usadoEm: typeof c.usadoEm === "string" && /^\d{4}-\d\d-\d\d$/.test(c.usadoEm) ? c.usadoEm : null };
+    for (const k of ["item", "categoria", "regras", "ganhe"]) if (k in o) o[k] = _txt(o[k]);
+    for (const k of ["verRegras", "maisUnidades"]) if (k in o) o[k] = o[k] === true;
+    for (const k of ["feriados", "datasComemorativas"]) if (k in o && typeof o[k] !== "boolean") o[k] = null;
+    for (const k of ["comodidades", "categoriasApp"]) if (k in o) o[k] = _txts(o[k]);
+    if ("unidade" in o) o.unidade = _uni(o.unidade);
+    if ("horarios" in o) o.horarios = _horN(o.horarios);
+    if ("outrasUnidades" in o) o.outrasUnidades = Array.isArray(o.outrasUnidades) ? o.outrasUnidades.map(_uni).filter(Boolean) : [];
+    for (const k of ["emF", "emU"]) if (k in o && typeof o[k] !== "string") delete o[k];
+    if ("marcaEm" in o && !_obj(o.marcaEm)) delete o.marcaEm;
+    return o;
+  }
   function semMarcas(c) { const o = enxuto(c); delete o.favorito; delete o.usado; delete o.usadoEm; delete o.marcaEm; delete o.emF; delete o.emU; return o; }
   function leCache() {
     try {
       const c = JSON.parse(localStorage.getItem(CACHE_KEY) || "null");
       if (!(c && Array.isArray(c.cupons) && typeof c.em === "string")) return null;
       // só cupons com o básico (uma entrada estragada fazia o primeiro render falhar, e a página nunca ia ao banco)
-      c.cupons = c.cupons.filter((x) => x && typeof x === "object" && !Array.isArray(x) && typeof x.id === "string" && typeof x.programa === "string" && typeof x.nome === "string");
+      c.cupons = c.cupons.map(normaliza).filter(Boolean);
       if (!c.cupons.length) return null;
       if (typeof c.h === "string") {
         _cacheHash = c.h;
@@ -3073,7 +3098,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
       const regras = await r.json();
       if (state.copiaDe === null) return; // o banco chegou antes: ele já traz as regras
       // objetos novos: o texto de busca e os demais caches de cada cupom são refeitos
-      state.cupons = state.cupons.map((c) => (regras[c.id] && !c.regras ? { ...c, regras: regras[c.id] } : c));
+      state.cupons = state.cupons.map((c) => (typeof regras[c.id] === "string" && !c.regras ? { ...c, regras: regras[c.id] } : c));
       render();
     } catch (_) {}
   }
@@ -3145,7 +3170,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     col.onSnapshot((snap) => {
       if (state.deCache && snap.metadata.fromCache && !snap.size) return; // cache vazio da plataforma: fica a lista guardada
       const jaHavia = state.phase === "ready" && state.cupons.length > 0;
-      state.cupons = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      state.cupons = snap.docs.map((d) => normaliza({ ...d.data(), id: d.id })).filter(Boolean);
       for (const c of state.cupons) for (const g in GRUPOS) { const e = emCampo(c, g); if (e) viu(e); }
       if (!snap.metadata.fromCache) {
         clearTimeout(slowTimer); state.slow = false; state.phase = "ready";
@@ -3379,6 +3404,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
       const r = await fetch("snapshot.json", { cache: "no-cache" });
       if (!r.ok) throw new Error(String(r.status));
       const data = await r.json();
+      if (Array.isArray(data.cupons)) data.cupons = data.cupons.map(normaliza).filter(Boolean);
       if (!Array.isArray(data.cupons) || !data.cupons.length) throw new Error("cópia vazia");
       // a lista guardada neste aparelho fica quando é mais nova que a cópia publicada
       if (state.deCache && data.geradoEm && state.deCache > data.geradoEm) throw new Error("guardada é mais nova");

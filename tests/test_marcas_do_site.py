@@ -227,3 +227,23 @@ class Script(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Estragados(unittest.TestCase):
+    def test_marca_como_a_pagina_normaliza(self):
+        # décima rodada de estresse: tipo errado vale como ausente (favorito 7 não é favorito), como no normaliza() da página
+        self.assertEqual(mds.marca({"favorito": 7, "usado": "sim", "usadoEm": "x"}), N)
+        self.assertEqual(mds.marca(None), N)
+        self.assertEqual(mds.marca({"usado": True, "usadoEm": "2026-13"}), m(usado=True))
+        self.assertEqual(mds.marca({"usado": True, "usadoEm": "2026-11-30"}), m(usado=True, usadoEm="2026-11-30"))
+
+    def test_documento_estragado_na_exportacao_nao_derruba(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t = pathlib.Path(tmp); banco = t / "cupons"; banco.mkdir()
+            (banco / "poa-em-dobro--a.json").write_text("{", encoding="utf-8")
+            (banco / "poa-em-dobro--b.json").write_text(json.dumps({"favorito": False, "marcaEm": "x", "emF": 5}), encoding="utf-8")
+            linhas = [L("2026-11-30T10:00:00.000Z", "poa-em-dobro--a", {}, {"favorito": True}), L("2026-11-30T10:00:01.000Z", "poa-em-dobro--b", {}, {"favorito": True})]
+            (t / "x.json").write_text(json.dumps({"tipo": "cupons-em-dobro/marcas-do-site", "versao": 2, "marcas": linhas}), encoding="utf-8")
+            r = subprocess.run([sys.executable, str(SCRIPT), str(t / "x.json"), "--banco", str(banco)], capture_output=True, text=True, cwd=t)
+            self.assertNotIn("Traceback", r.stderr)
+            self.assertEqual(r.returncode, 0, r.stderr)

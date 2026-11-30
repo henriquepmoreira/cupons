@@ -63,14 +63,22 @@ def compacto(obj) -> str:
 def main(src: str, out: str) -> None:
     cupons = []
     for f in sorted(pathlib.Path(src).glob("*.json")):
-        doc = json.loads(f.read_text(encoding="utf-8"))
+        try:
+            doc = json.loads(f.read_text(encoding="utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            doc = None
+        if not isinstance(doc, dict):  # a página também ignora; o sincronizar.py avisa
+            print(f"  aviso: {f} não é um documento de cupom (ignorado)", file=sys.stderr)
+            continue
         doc["id"] = f.stem
         cupons.append(doc)
     if not cupons:
         sys.exit(f"nenhum cupom em {src}")
-    cupons.sort(key=lambda c: (ORDEM.get(c.get("programa"), 9), c.get("ordem") or 999))
+    # campo com tipo errado não derruba a publicação (a página normaliza cada cupom ao ler a cópia)
+    num = lambda v: v if isinstance(v, (int, float)) and not isinstance(v, bool) else 999
+    cupons.sort(key=lambda c: (ORDEM.get(c.get("programa"), 9) if isinstance(c.get("programa"), str) else 9, num(c.get("ordem")) or 999))
     saida = pathlib.Path(out)
-    regras = {c["id"]: c["regras"] for c in cupons if c.get("regras")}
+    regras = {c["id"]: c["regras"] for c in cupons if isinstance(c.get("regras"), str) and c["regras"]}
     # dia em Porto Alegre: a sessão roda em UTC, e depois das 21h a data UTC já é a de amanhã
     data = {"geradoEm": datetime.datetime.now(ZoneInfo("America/Sao_Paulo")).date().isoformat(), "regras": "regras.json"}
     sinc = RAIZ / "data" / "site" / "sincronizado.json"

@@ -169,3 +169,32 @@ test("favoritar regrava só as marcas; ao reabrir com o banco lento, a marca vem
   assert.equal(agora, fav, "a marca aparece antes de o banco responder");
   assert.match(await pg.$eval("#result-count", (e) => e.textContent), /cupons/);
 });
+
+// décima rodada de estresse: um campo com tipo errado num cupom derrubava o desenho da página inteira
+test("cupons com campos de tipo errado (banco ou cópia) não derrubam a página nem injetam HTML", async () => {
+  const estraga = (docs) => {
+    const [a, b, c, d, e, f, g] = docs;
+    Object.assign(a, { nome: 5, horarios: { seg: ["11:00 - 14:00"] }, comodidades: "Pet Friendly", ordem: "3" });
+    Object.assign(b, { outrasUnidades: { a: 1 }, unidade: [1], categoriasApp: ["To Go", 5], feriados: "não" });
+    Object.assign(c, { nome: " ", item: '<img src=x onerror="window.__xss=1">', usadoEm: 7, favorito: [1] });
+    Object.assign(d, { comodidades: ["constructor", "toString"], regras: { a: 1 } });
+    Object.assign(e, { programa: "desconhecido" });
+    Object.assign(f, { unidade: null, horarios: 7, outrasUnidades: [null, { cidade: 5 }] });
+    Object.assign(g, { emF: 7, marcaEm: "x", nome: "Nome com ‮ e 😀".repeat(20) });
+    return docs;
+  };
+  for (const site of [false, true]) {
+    const docs = estraga(cupons());
+    const pg = await abrir({ ajustar: () => docs, ...(site ? { site: true, semBanco: true, snapshot: { geradoEm: "2026-11-29", cupons: docs } } : {}), largura: 320, compacta: true });
+    await pg.click("#filters-toggle"); await pg.click("#aba-oque"); await pg.waitForTimeout(100); await pg.click("#filters-close");
+    await pg.selectOption("#sort", "az").catch(() => {});
+    await pg.evaluate(() => { for (const x of document.querySelectorAll("#grid details")) x.open = true; });
+    await pg.waitForTimeout(200);
+    assert.ok((await pg.$$eval("#grid .ticket", (t) => t.length)) > 0, "lista na tela");
+    assert.deepEqual(pg.erros, [], site ? "site" : "carteira");
+    assert.equal(await pg.evaluate(() => !!window.__xss || !!document.querySelector("#grid img[src=x]")), false, "sem HTML injetado");
+    assert.ok(await pg.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "sem rolagem lateral em 320 px");
+    assert.equal(await pg.$(`#grid .ticket[data-id="${docs[4].id}"]`), null, "programa desconhecido não aparece");
+    await pg.context().close();
+  }
+});

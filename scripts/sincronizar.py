@@ -22,9 +22,11 @@ Cupons que existem só nos arquivos são novos: crie com scripts/gerar-seed.py. 
 existem só no banco são listados para conferência (não são apagados).
 """
 import argparse
+import datetime
 import glob
 import json
 import pathlib
+import re
 import sys
 
 RAIZ = pathlib.Path(__file__).resolve().parent.parent
@@ -38,6 +40,33 @@ def salva(path, d):
     head = {k: v for k, v in d.items() if k != "cupons"}
     out = "{\n" + "".join(f"  {json.dumps(k)}: {json.dumps(v, ensure_ascii=False)},\n" for k, v in head.items()) + '  "cupons": [\n' + lines + "\n  ]\n}\n"
     pathlib.Path(path).write_text(out, encoding="utf-8")
+
+
+def le_doc(f):
+    """Um documento exportado; arquivo que não é JSON ou não é um objeto é avisado e ignorado."""
+    try:
+        d = json.loads(pathlib.Path(f).read_text(encoding="utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        d = None
+    if not isinstance(d, dict):
+        print(f"  aviso: {f} não é um documento de cupom (ignorado)")
+        return None
+    return d
+
+
+def marca_ok(k, v):
+    """favorito/usado são sim/não e usadoEm é AAAA-MM-DD (ou nada): marca de outro tipo não vai para os arquivos."""
+    if v is None:
+        return True
+    if k in ("favorito", "usado"):
+        return isinstance(v, bool)
+    if not (isinstance(v, str) and re.fullmatch(r"\d{4}-\d\d-\d\d", v)):
+        return False
+    try:
+        datetime.date.fromisoformat(v)  # data que existe (2026-13-45 não)
+    except ValueError:
+        return False
+    return True
 
 
 def vazio(v):
@@ -59,12 +88,12 @@ def main():
     ap.add_argument("--dados", default=str(RAIZ / "data"), help="pasta dos <programa>.json (padrão: data/)")
     a = ap.parse_args()
 
-    banco = {pathlib.Path(f).stem: json.loads(pathlib.Path(f).read_text(encoding="utf-8")) for f in glob.glob(str(pathlib.Path(a.banco) / "*.json"))}
+    banco = {pathlib.Path(f).stem: d for f in glob.glob(str(pathlib.Path(a.banco) / "*.json")) if (d := le_doc(f)) is not None}
     if not banco:
         sys.exit(f"nenhum documento em {a.banco}")
     saida = pathlib.Path(a.saida) if a.saida else pathlib.Path(a.banco).resolve().parent / "sincronizar"
 
-    arquivos, vistos, patches, marcas = {}, set(), {}, []
+    arquivos, vistos, patches, marcas, invalidas = {}, set(), {}, [], []
     for f in sorted(glob.glob(str(pathlib.Path(a.dados) / "*.json"))):
         if f.endswith("geo.json"):
             continue
@@ -78,6 +107,9 @@ def main():
                 print(f"SÓ NO ARQUIVO (cupom novo, use gerar-seed.py): {id_}")
                 continue
             for k in MARCAS:
+                if not marca_ok(k, b.get(k)):
+                    invalidas.append((id_, k, b.get(k)))
+                    continue
                 if not igual(k, c.get(k), b.get(k)):
                     marcas.append((id_, k, c.get(k), b.get(k)))
                     if a.marcas_para_arquivos:
@@ -104,6 +136,10 @@ def main():
     print(f"\nMarcas diferentes (banco -> arquivo): {len(marcas)}")
     for id_, k, arq, bd in marcas:
         print(f"  {id_}: {k} arquivo={arq!r} banco={bd!r}")
+    if invalidas:
+        print(f"\nMARCAS COM TIPO ERRADO NO BANCO (não vão para os arquivos; corrija no banco): {len(invalidas)}")
+        for id_, k, bd in invalidas:
+            print(f"  {id_}: {k} banco={bd!r}")
     if a.marcas_para_arquivos and marcas:
         for f, d in arquivos.items():
             salva(f, d)
@@ -122,7 +158,7 @@ def main():
     (saida / "writes.json").write_text(json.dumps(writes, ensure_ascii=False, indent=1), encoding="utf-8")
     if writes:
         print(f"\n{len(writes)} patches em {saida} (writes.json sem if_version: leia as versões antes do batch)")
-    else:
+    elif not invalidas:
         print("\nBanco e arquivos iguais nos campos que vêm dos arquivos.")
 
 
