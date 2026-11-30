@@ -75,6 +75,31 @@ test("lista guardada estragada é ignorada", async () => {
   assert.deepEqual(pg.erros, []);
 });
 
+// nona rodada de estresse: uma entrada estragada na lista guardada fazia o primeiro desenho falhar, e a página
+// ficava em "Carregando" para sempre (o erro interrompia a ida ao banco)
+test("lista guardada com entradas estragadas: usa as boas ou espera o banco, sem travar", async () => {
+  for (const cs of [["x"], [null], [{ id: 5, programa: "poa-em-dobro", nome: "X" }], [null, ...cupons().slice(0, 3)]]) {
+    const pg = await abrir({ cache: { em: "2026-11-17T21:05:00.000Z", cupons: cs }, atrasoBanco: 800 });
+    await pg.waitForTimeout(1200);
+    assert.equal(await pg.$$eval("#grid .ticket", (t) => t.length), 40, JSON.stringify(cs).slice(0, 40));
+    assert.deepEqual(pg.erros, []);
+    await pg.context().close();
+  }
+});
+
+test("aviso da lista guardada com o dia e a hora do aparelho (lista das 22:00 em Porto Alegre)", async () => {
+  const pg = await abrir({ cache: { ...guardada(), em: "2026-11-30T01:00:00.000Z" }, atrasoBanco: 4000, fuso: "America/Sao_Paulo", data: "2026-11-29T23:00:00-03:00" });
+  await pg.waitForTimeout(1800);
+  assert.match(await texto(pg, "#notice"), /29\/11\/26 22:00/);
+});
+
+test("preferências estragadas valem como vazias (ordem, listas, filtros)", async () => {
+  const pg = await abrir({ prefs: { lista: "completa", sort: "__proto__", cidades: "Canoas", categorias: [{}], bairros: 5, regras: { a: 1 }, ganhe: "x", pertoGps: [-30, -51, 9], fav: "não" } });
+  assert.equal(await pg.$$eval("#grid .ticket", (t) => t.length), 40);
+  assert.match(await texto(pg, "#result-count"), /^\d+ cupons disponíveis/);
+  assert.deepEqual(pg.erros, []);
+});
+
 // lista guardada e cópia publicada enxutas: sem regras e sem valores vazios
 test("a lista guardada vai enxuta: sem regras nem vazios, com feriados false mantido", async () => {
   const pg = await abrir();

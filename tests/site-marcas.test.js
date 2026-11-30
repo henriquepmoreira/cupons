@@ -59,6 +59,32 @@ test("site: modo leitura por padrão; ligar libera ♥ e usado, que ficam no apa
   assert.deepEqual(pg.erros, []);
 });
 
+test("site: marcas guardadas com formato estragado são ignoradas, sem derrubar a página", async () => {
+  const id = cupons()[0].id;
+  const ruim = { ligado: true, dev: [], enviadoEm: ["x"], log: [5, null], fila: "x",
+    vals: { a: [null], b: { F: null, U: { v: 1, em: "x" } }, [id]: { F: { v: { favorito: "sim" }, em: "2026-11-28T11:00:00.000Z" } } } };
+  const pg = await abrir({ site: true, semBanco: true, snapshot: snapshot(), data: "2026-11-28T12:00:00",
+    init: `try { if (!sessionStorage.getItem("__s")) { sessionStorage.setItem("__s", "1"); localStorage.setItem("cupons-em-dobro:site-marcas:v1", ${JSON.stringify(JSON.stringify(ruim))}); } } catch (_) {}` });
+  assert.ok((await pg.$$eval("#grid .ticket", (t) => t.length)) > 0);
+  assert.deepEqual(pg.erros, []);
+  const s = await marcas(pg);
+  assert.deepEqual(s.vals, {}, "nada estragado fica guardado");
+  assert.equal(typeof s.dev, "string");
+});
+
+// nona rodada: o nome do arquivo e os avisos usavam a data UTC (no Brasil, depois das 21h, a de amanhã)
+test("site: datas do envio no dia do aparelho, não no UTC (22:30 em Porto Alegre)", async () => {
+  const pg = await abrir({ site: true, semBanco: true, snapshot: snapshot(), data: "2026-11-28T22:30:00-03:00", fuso: "America/Sao_Paulo" });
+  await liga(pg);
+  await pg.locator("#grid .ticket [data-act=\"use\"]").first().click();
+  await espera(pg, 100);
+  const baixou = pg.waitForEvent("download");
+  await pg.click("#site-enviar");
+  assert.equal((await baixou).suggestedFilename(), "marcas-do-site-2026-11-28.json");
+  await espera(pg, 100);
+  assert.match(await texto(pg, "#site-envio-txt"), /última exportação 28\/11/);
+});
+
 test("site: marcar como usado e Desfazer; Enviar marcas baixa o arquivo para o Claude", async () => {
   const pg = await abrir({ site: true, semBanco: true, snapshot: snapshot(), data: "2026-11-28T12:00:00" });
   await liga(pg);

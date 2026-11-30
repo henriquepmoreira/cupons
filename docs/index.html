@@ -887,6 +887,8 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
   /* ---------- datas (horário local) ---------- */
   function isoDate(d) { const p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; }
   function today() { return isoDate(new Date()); }
+  // hora UTC (toISOString) -> dia no aparelho: depois das 21h no Brasil, a data UTC já é a de amanhã; só a data fica igual
+  const diaLocal = (iso) => { const d = /T/.test(iso) ? new Date(iso) : NaN; return isNaN(d) ? String(iso).slice(0, 10) : isoDate(d); };
   function parseIso(iso) { const [y, m, d] = iso.split("-").map(Number); return new Date(y, m - 1, d); }
   const _addDays = new Map(); // "2026-11-20|-1" -> "2026-11-19" (chamada milhares de vezes por redesenho)
   function addDays(iso, n) {
@@ -920,33 +922,35 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
   };
   try {
     const p = JSON.parse(localStorage.getItem(PREFS_KEY) || "null");
-    if (p) {
+    // preferência estragada (tipo errado) vale como vazia: um texto virava um Set de letras e "__proto__" na ordem quebrava a lista
+    const strs = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string") : []);
+    if (p && typeof p === "object") {
       if (["disponiveis", "usados", "todos"].includes(p.status)) state.status = p.status;
-      state.fav = !!p.fav;
-      if (typeof p.sort === "string") state.sort = p.sort;
-      state.programas = new Set(p.programas || []);
-      state.categorias = new Set(p.categorias || []);
-      state.ganhe = p.ganhe || null;
-      state.regras = p.regras || null;
+      state.fav = p.fav === true;
+      if (["app", "az", "fav", "categoria", "programa", "recentes", "perto"].includes(p.sort)) state.sort = p.sort;
+      state.programas = new Set(strs(p.programas));
+      state.categorias = new Set(strs(p.categorias));
+      state.ganhe = ["igual", "igual_ou_menor"].includes(p.ganhe) ? p.ganhe : null;
+      state.regras = ["ver", "simples"].includes(p.regras) ? p.regras : null;
       state.quando = p.quando === "agora" ? "agora" : null;
       // "Aceita em feriados" saiu de "Quando" e virou um conjunto (feriados, datas comemorativas)
-      state.aceita = new Set([...(p.aceita || []), ...(p.quando === "feriados" ? ["feriados"] : [])].filter((x) => x === "feriados" || x === "datas"));
-      state.turnos = new Set((p.turnos || []).filter((x) => ["manha", "almoco", "tarde", "noite", "madrugada"].includes(x)));
-      state.shoppings = new Set(p.shoppings || []);
+      state.aceita = new Set([...strs(p.aceita), ...(p.quando === "feriados" ? ["feriados"] : [])].filter((x) => x === "feriados" || x === "datas"));
+      state.turnos = new Set(strs(p.turnos).filter((x) => ["manha", "almoco", "tarde", "noite", "madrugada"].includes(x)));
+      state.shoppings = new Set(strs(p.shoppings));
       // o antigo "Vale hoje" virou a data de hoje; datas que já passaram ou fora da semana são descartadas
       const t0 = today();
       if (p.quando === "hoje" || p.data === "hoje") state.data = t0;
       else if (typeof p.data === "string" && p.data >= t0 && p.data <= addDays(t0, 6)) state.data = p.data;
-      state.cidades = new Set(p.cidades || []);
-      state.dias = new Set((p.dias || []).filter((d) => ["dom", "seg", "ter", "qua", "qui", "sex", "sab"].includes(d)));
-      state.bairros = new Set(p.bairros || []);
-      state.tipos = new Set(p.tipos || []);
-      state.comods = new Set(p.comods || []);
+      state.cidades = new Set(strs(p.cidades));
+      state.dias = new Set(strs(p.dias).filter((d) => ["dom", "seg", "ter", "qua", "qui", "sex", "sab"].includes(d)));
+      state.bairros = new Set(strs(p.bairros));
+      state.tipos = new Set(strs(p.tipos));
+      state.comods = new Set(strs(p.comods));
       if (typeof p.pertoBairro === "string") state.pertoPendente = p.pertoBairro;
       // última posição do GPS (só neste aparelho): a lista já abre do mais perto ao mais longe dela
-      else if (Array.isArray(p.pertoGps) && p.pertoGps.every(Number.isFinite)) state.perto = { lat: p.pertoGps[0], lng: p.pertoGps[1], rotulo: "você", tipo: "gps", salvo: true };
+      else if (Array.isArray(p.pertoGps) && p.pertoGps.length === 2 && p.pertoGps.every(Number.isFinite)) state.perto = { lat: p.pertoGps[0], lng: p.pertoGps[1], rotulo: "você", tipo: "gps", salvo: true };
       if (["quando", "oque", "onde"].includes(p.abaFiltros)) state.abaFiltros = p.abaFiltros;
-      state.planosAbertos = !!p.planosAbertos;
+      state.planosAbertos = p.planosAbertos === true;
       // "lista" substituiu "compacto" na versão 45, quando a compacta virou o padrão: a escolha antiga
       // (que ficava gravada como false para todo mundo) não vale mais
       state.compacto = p.lista !== "completa";
@@ -2134,9 +2138,17 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     }
     return [...v.values()];
   }
-  const leSite = (s) => Object.assign(siteM, { ligado: !!s.ligado, url: typeof s.url === "string" ? s.url : "", dev: s.dev || siteM.dev, enviadoEm: s.enviadoEm || null,
+  const valsDe = (o) => { // { id: { F|U: { v, em } } } guardado; o resto (estragado) sai
+    const r = {};
+    if (o && typeof o === "object") for (const [id, gs] of Object.entries(o)) for (const g in GRUPOS) {
+      const x = gs?.[g];
+      if (x && typeof x.em === "string" && ISO_MS.test(x.em) && x.v && typeof x.v === "object" && marcaOk({ ...marcaDe(null), ...x.v })) (r[id] ||= {})[g] = { v: valorDe({ ...marcaDe(null), ...x.v }, g), em: x.em };
+    }
+    return r;
+  };
+  const leSite = (s) => Object.assign(siteM, { ligado: s.ligado === true, url: typeof s.url === "string" ? s.url : "", dev: typeof s.dev === "string" && s.dev ? s.dev : siteM.dev, enviadoEm: typeof s.enviadoEm === "string" ? s.enviadoEm : null,
     fila: (Array.isArray(s.fila) ? s.fila : []).map(linhaDe).filter(Boolean), log: (Array.isArray(s.log) ? s.log : []).map(linhaDe).filter(Boolean),
-    vals: s.vals && typeof s.vals === "object" ? s.vals : {}, lidoAte: typeof s.lidoAte === "string" ? s.lidoAte : "", seq: Number(s.seq) || 0, copia: typeof s.copia === "string" ? s.copia : "" });
+    vals: valsDe(s.vals), lidoAte: typeof s.lidoAte === "string" ? s.lidoAte : "", seq: Number(s.seq) || 0, copia: typeof s.copia === "string" ? s.copia : "" });
   try {
     const s = JSON.parse(localStorage.getItem(SITE_KEY) || "null");
     if (s && typeof s === "object") {
@@ -2292,8 +2304,8 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     const ids = pronto ? new Set(siteM.log.map((l) => l.id)) : new Set(), n = ids.size;
     setHidden($("site-envio"), !n);
     if (!n) return;
-    const velha = siteM.log.map((l) => l.em).sort()[0].slice(0, 10), dias = diasEntre(velha, today());
-    htmlDe($("site-envio-txt")).innerHTML = `${n === 1 ? "1 cupom marcado neste aparelho ainda não foi" : `${n} cupons marcados neste aparelho ainda não foram`} para a carteira${siteM.enviadoEm ? ` (última exportação ${dataHtml(siteM.enviadoEm.slice(0, 10))})` : ""}.${dias >= 5 ? ` A mais antiga é de ${dataHtml(velha)}: envie logo, o navegador pode apagar dados de sites pouco usados.` : ""}`;
+    const velha = diaLocal(siteM.log.map((l) => l.em).sort()[0]), dias = diasEntre(velha, today());
+    htmlDe($("site-envio-txt")).innerHTML = `${n === 1 ? "1 cupom marcado neste aparelho ainda não foi" : `${n} cupons marcados neste aparelho ainda não foram`} para a carteira${siteM.enviadoEm ? ` (última exportação ${dataHtml(diaLocal(siteM.enviadoEm))})` : ""}.${dias >= 5 ? ` A mais antiga é de ${dataHtml(velha)}: envie logo, o navegador pode apagar dados de sites pouco usados.` : ""}`;
   }
   function renderNotice() {
     const el = $("notice");
@@ -2302,12 +2314,12 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     if (state.phase === "ready" && NO_SITE && state.copiaDe !== null) {
       setHidden(el, false);
       htmlDe(el).innerHTML = siteM.ligado
-        ? `Cópia da carteira${state.copiaDe ? ` de ${dataHtml(state.copiaDe)}` : ""}. ${siteM.url ? "Os favoritos e usados que você marcar vão para a planilha na hora, e a carteira os aplica ao abrir." : "Os favoritos e usados que você marcar ficam neste aparelho até serem enviados ao Claude."}`
-        : `Cópia da carteira${state.copiaDe ? ` de ${dataHtml(state.copiaDe)}` : ""}, só para consulta: favoritos e usados podem ter mudado depois. Para marcar um cupom, <a href="${CARTEIRA}" target="_blank" rel="noopener">abra a carteira no claude.ai<span aria-hidden="true"> ↗</span><span class="sr-only"> (abre em outra aba)</span></a> ou ligue "Marcar neste aparelho" em Filtros.`;
+        ? `Cópia da carteira${state.copiaDe ? ` de ${dataHtml(diaLocal(state.copiaDe))}` : ""}. ${siteM.url ? "Os favoritos e usados que você marcar vão para a planilha na hora, e a carteira os aplica ao abrir." : "Os favoritos e usados que você marcar ficam neste aparelho até serem enviados ao Claude."}`
+        : `Cópia da carteira${state.copiaDe ? ` de ${dataHtml(diaLocal(state.copiaDe))}` : ""}, só para consulta: favoritos e usados podem ter mudado depois. Para marcar um cupom, <a href="${CARTEIRA}" target="_blank" rel="noopener">abra a carteira no claude.ai<span aria-hidden="true"> ↗</span><span class="sr-only"> (abre em outra aba)</span></a> ou ligue "Marcar neste aparelho" em Filtros.`;
       return;
     }
-    if (state.phase === "ready" && state.copiaDe !== null) msg = `Cópia da carteira${state.copiaDe ? ` de ${dataHtml(state.copiaDe)}` : ""}, só para consulta. Favoritos e cupons usados podem ter mudado depois. Quem tem acesso à carteira vê a versão atualizada entrando no claude.ai antes de abrir o link.`;
-    else if (state.phase === "ready" && state.deCache && state.cacheLento) { const h = hhmm(new Date(state.deCache).getHours() * 60 + new Date(state.deCache).getMinutes()); msg = `Lista guardada neste aparelho (${duplo(`${fmtDate(state.deCache)} ${h}`, `${falaData(state.deCache)}, às ${h}`)}). Atualizando…`; }
+    if (state.phase === "ready" && state.copiaDe !== null) msg = `Cópia da carteira${state.copiaDe ? ` de ${dataHtml(diaLocal(state.copiaDe))}` : ""}, só para consulta. Favoritos e cupons usados podem ter mudado depois. Quem tem acesso à carteira vê a versão atualizada entrando no claude.ai antes de abrir o link.`;
+    else if (state.phase === "ready" && state.deCache && state.cacheLento) { const h = hhmm(new Date(state.deCache).getHours() * 60 + new Date(state.deCache).getMinutes()); msg = `Lista guardada neste aparelho (${duplo(`${fmtDate(diaLocal(state.deCache))} ${h}`, `${falaData(diaLocal(state.deCache))}, às ${h}`)}). Atualizando…`; }
     else if (state.phase === "ready" && state.slow) msg = "Sem resposta do servidor há alguns segundos. A lista pode estar desatualizada.";
     else if (state.phase === "ready" && state.readOnly) msg = "Você está vendo a carteira em modo leitura. Só a dona ou o dono pode favoritar e marcar cupons como usados.";
     setHidden(el, !msg);
@@ -3007,7 +3019,10 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
   function leCache() {
     try {
       const c = JSON.parse(localStorage.getItem(CACHE_KEY) || "null");
-      if (!(c && Array.isArray(c.cupons) && c.cupons.length && typeof c.em === "string")) return null;
+      if (!(c && Array.isArray(c.cupons) && typeof c.em === "string")) return null;
+      // só cupons com o básico (uma entrada estragada fazia o primeiro render falhar, e a página nunca ia ao banco)
+      c.cupons = c.cupons.filter((x) => x && typeof x === "object" && !Array.isArray(x) && typeof x.id === "string" && typeof x.programa === "string" && typeof x.nome === "string");
+      if (!c.cupons.length) return null;
       if (typeof c.h === "string") {
         _cacheHash = c.h;
         const m = JSON.parse(localStorage.getItem(MARCAS_KEY) || "null");
@@ -3099,7 +3114,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
       state.cupons = cache.cupons; state.deCache = cache.em; state.phase = "ready";
       for (const x of _pendGuardados) { const c = state.cupons.find((y) => y.id === x.id); if (c) Object.assign(c, x.patch); }
       setTimeout(() => { if (state.deCache) { state.cacheLento = true; render(); } }, 1500);
-      render();
+      try { render(); } catch (_) { state.cupons = []; state.deCache = null; state.phase = "loading"; render(); } // lista guardada estragada: espera o banco
     }
     const db = window.claude && window.claude.use ? await window.claude.use("db") : null;
     if (!db) { clearTimeout(slowTimer); carregaCopia("nodb"); return; }
@@ -3618,7 +3633,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     const em = new Date().toISOString();
     const txt = JSON.stringify({ tipo: "cupons-em-dobro/marcas-do-site", versao: 2, exportadoEm: em, copiaDe: state.copiaDe,
       marcas: siteM.log }, null, 1);
-    const nome = `marcas-do-site-${em.slice(0, 10)}`;
+    const nome = `marcas-do-site-${today()}`; // data do aparelho (a UTC, depois das 21h no Brasil, já é amanhã)
     let compartilhou = false;
     try {
       const arq = [new File([txt], `${nome}.json`, { type: "application/json" }), new File([txt], `${nome}.txt`, { type: "text/plain" })].find((f) => navigator.canShare?.({ files: [f] }));
