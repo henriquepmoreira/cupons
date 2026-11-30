@@ -86,6 +86,23 @@ class Sincronizar(unittest.TestCase):
         self.assertIn("SÓ NO BANCO (confira): poa-em-dobro--fantasma", out)
         self.assertIn("SÓ NO ARQUIVO (cupom novo, use gerar-seed.py): poa-em-dobro--spoleto", out)
 
+    def test_marca_com_tipo_errado_nao_vai_para_o_arquivo(self):
+        # décima rodada de estresse: favorito 7 no banco ia parar no data/*.json com --marcas-para-arquivos
+        f = self.banco / "tour-grande-poa--trigo-pizzaria.json"
+        doc = json.loads(f.read_text())
+        doc.update(favorito=7, usadoEm="2026-13-45", usado=True)
+        f.write_text(json.dumps(doc, ensure_ascii=False))
+        (self.banco / "lixo.json").write_text("{")
+        out = self.roda("--marcas-para-arquivos")
+        self.assertIn("lixo.json não é um documento de cupom", out)
+        self.assertIn("MARCAS COM TIPO ERRADO NO BANCO", out)
+        self.assertIn("tour-grande-poa--trigo-pizzaria: favorito banco=7", out)
+        self.assertNotIn("Banco e arquivos iguais", out)
+        t = json.loads((self.dados / "tour-grande-poa.json").read_text())
+        trigo = next(x for x in t["cupons"] if x["slug"] == "trigo-pizzaria")
+        self.assertIsInstance(trigo.get("favorito"), bool)
+        self.assertNotEqual(trigo.get("usadoEm"), "2026-13-45")
+
 
 if __name__ == "__main__":
     unittest.main()

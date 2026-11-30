@@ -26,6 +26,22 @@ class Enxuto(unittest.TestCase):
 
 
 class Arquivos(unittest.TestCase):
+    def test_campos_com_tipo_errado_nao_derrubam(self):
+        # décima rodada de estresse: ordem em texto, programa em lista e um arquivo estragado davam traceback
+        with tempfile.TemporaryDirectory() as tmp:
+            banco = pathlib.Path(tmp, "cupons"); banco.mkdir()
+            (banco / "poa-em-dobro--a.json").write_text(json.dumps({"programa": "poa-em-dobro", "ordem": "3", "nome": "A", "regras": [1]}), encoding="utf-8")
+            (banco / "poa-em-dobro--b.json").write_text(json.dumps({"programa": ["x"], "ordem": 1, "nome": "B"}), encoding="utf-8")
+            (banco / "poa-em-dobro--c.json").write_text(json.dumps({"programa": "poa-em-dobro", "ordem": {}, "nome": "C"}), encoding="utf-8")
+            (banco / "lixo.json").write_text("null", encoding="utf-8")
+            saida = pathlib.Path(tmp, "saida"); saida.mkdir()
+            r = subprocess.run([sys.executable, str(RAIZ / "scripts" / "gerar-snapshot.py"), str(banco), str(saida / "snapshot.json")], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            snap = json.loads((saida / "snapshot.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(snap["cupons"]), 3)
+            self.assertEqual(json.loads((saida / "regras.json").read_text(encoding="utf-8")), {})
+
+
     def test_gera_snapshot_e_regras(self):
         with tempfile.TemporaryDirectory() as tmp:
             banco = pathlib.Path(tmp, "cupons"); banco.mkdir()

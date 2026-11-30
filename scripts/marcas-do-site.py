@@ -56,10 +56,22 @@ NOME_G = {"F": "favorito", "U": "usado"}
 
 
 def marca(d) -> dict:
-    """favorito, usado e usadoEm como a página compara (ausente, false e null são iguais)"""
-    d = d or {}
-    usado = bool(d.get("usado"))
-    return {"favorito": bool(d.get("favorito")), "usado": usado, "usadoEm": (d.get("usadoEm") or None) if usado else None}
+    """favorito, usado e usadoEm como a página compara (ausente, false e null são iguais; como no normaliza() da
+    página, um valor de outro tipo vale como ausente)"""
+    d = d if isinstance(d, dict) else {}
+    usado = d.get("usado") is True
+    em = d.get("usadoEm")
+    return {"favorito": d.get("favorito") is True, "usado": usado,
+            "usadoEm": em if usado and isinstance(em, str) and re.fullmatch(r"\d{4}-\d\d-\d\d", em) else None}
+
+
+def le_doc(f) -> dict:
+    """Um cupom exportado; arquivo que não é JSON ou não é objeto vale como vazio (o sincronizar.py avisa)."""
+    try:
+        d = json.loads(pathlib.Path(f).read_text(encoding="utf-8"))
+    except (ValueError, UnicodeDecodeError, OSError):
+        return {}
+    return d if isinstance(d, dict) else {}
 
 
 def valor(m: dict, g: str) -> dict:
@@ -192,8 +204,9 @@ def main():
     # que ela, decididas contra o banco como ele está (sem mudança, dão "igual").
     base = {}
     for f in bancodir.glob("*.json"):
-        doc = json.loads(f.read_text(encoding="utf-8"))
-        base[f.stem] = {g: max([e for e in (doc.get("em" + g), (doc.get("marcaEm") or {}).get(g)) if isinstance(e, str)] or [""]) for g in GRUPOS}
+        doc = le_doc(f)
+        me = doc.get("marcaEm") if isinstance(doc.get("marcaEm"), dict) else {}
+        base[f.stem] = {g: max([e for e in (doc.get("em" + g), me.get(g)) if isinstance(e, str)] or [""]) for g in GRUPOS}
     # barreira: horas de linhas já decididas (registro e documento da carteira); barram só as linhas MAIS VELHAS que
     # elas. A mesma linha é decidida de novo: a carteira anota antes de o banco confirmar, e o banco pode ter recuado
     # depois (gravação concorrente de outra carteira com hora menor), como na página.
@@ -211,7 +224,7 @@ def main():
 
     def doc_atual(id_):
         if id_ not in atual:
-            atual[id_] = marca(json.loads((bancodir / f"{id_}.json").read_text(encoding="utf-8")))
+            atual[id_] = marca(le_doc(bancodir / f"{id_}.json"))
         return atual[id_]
 
     # conferência: linhas das carteiras mais novas que a hora gravada no cupom
