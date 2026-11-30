@@ -299,3 +299,49 @@ test("busca prioriza o nome: igual à busca primeiro, depois nomes com todas as 
   const az = await pg.$$eval("#grid .ticket .tname", (t) => t.map((x) => x.textContent.trim()));
   assert.deepEqual(az, [...az].sort((a, b) => a.localeCompare(b, "pt-BR", { sensitivity: "base" })), "A–Z continua A–Z");
 });
+
+test("número de cada comodidade conta as outras já marcadas (é o total que a lista mostra ao tocar)", async () => {
+  const pg = await abrir({ largura: 1280 });
+  await aba(pg, "oque");
+  const chip = (t) => `#f-comod button[data-comod="${t}"]`;
+  await pg.click(chip("Acessibilidade"));
+  await espera(pg, 150);
+  const prometido = numero(await texto(pg, `${chip("Estacionamento conveniado")} .n`));
+  await pg.click(chip("Estacionamento conveniado"));
+  await espera(pg, 150);
+  const lista = numero(await texto(pg, "#result-count"));
+  assert.equal(prometido, lista, "o chip prometia o que a lista mostrou");
+  // a marcada diz o total da lista (como "Aceita em")
+  assert.equal(numero(await texto(pg, `${chip("Acessibilidade")} .n`)), lista);
+});
+
+test('bairro com o mesmo nome em outra cidade diz a cidade em "Filtros ativos"', async () => {
+  const pg = await abrir({ largura: 1280 });
+  await aba(pg, "onde");
+  const centros = await pg.$$eval('#f-bairro button[data-bairro$="|Centro"]', (bs) => bs.map((b) => b.dataset.bairro));
+  assert.ok(centros.length >= 2, "há Centro em mais de uma cidade");
+  for (const k of centros.slice(0, 2)) await pg.click(`#f-bairro button[data-bairro="${k}"]`);
+  await espera(pg, 150);
+  const ativos = await pg.$$eval("#ativos .ativo", (bs) => bs.map((b) => b.textContent.replace(/\s+/g, " ").trim()));
+  assert.equal(new Set(ativos).size, ativos.length, `botões iguais: ${ativos}`);
+  for (const k of centros.slice(0, 2)) assert.ok(ativos.some((t) => t.includes(`Centro (${k.split("|")[0]})`)), ativos.join(" / "));
+  // bairro de nome único continua sem a cidade
+  await pg.click('#f-bairro button[data-bairro="Porto Alegre|Moinhos de Vento"]');
+  await espera(pg, 150);
+  assert.ok((await pg.$$eval("#ativos .ativo", (bs) => bs.map((b) => b.textContent))).some((t) => /^Moinhos de Vento×/.test(t.replace(/\s+/g, " ").trim().replace(/: remover filtro$/, ""))));
+});
+
+test('buscar "constructor" ou "__proto__" não quebra a lista; dado "constructor" não mostra código', async () => {
+  const pg = await abrir({ ajustar: (docs) => { docs[0].ganhe = "constructor"; docs[0].categoria = "toString"; docs[0].nome = "Teste Constructor"; } });
+  for (const q of ["constructor", "__proto__", "pizza"]) {
+    await busca(pg, q);
+    await espera(pg, 150);
+    assert.match(await texto(pg, "#result-count"), q === "pizza" ? /^[1-9]\d* de / : /^\d+ de /, `lista atualizada para "${q}"`);
+  }
+  await busca(pg, "Teste Constructor");
+  await espera(pg, 150);
+  const card = await texto(pg, "#grid .ticket");
+  assert.doesNotMatch(card, /function|native code/);
+  assert.doesNotMatch(await pg.$eval("#grid .ticket", (e) => e.className), /function|native/);
+  assert.deepEqual(pg.erros, []);
+});

@@ -864,11 +864,12 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     "2027-12-24": "Véspera de Natal", "2027-12-25": "Natal", "2027-12-31": "Véspera de Ano-Novo",
   };
   const PROG = Object.fromEntries(PROGRAMAS.map((p, i) => [p.id, { ...p, i }]));
-  const CAT_CLS = {
+  // sem protótipo (como os mapas de contagem): busca ou dado "constructor"/"__proto__" não pega nada do Object
+  const CAT_CLS = Object.assign(Object.create(null), {
     "Pizzaria": "cat-pizza", "Hamburgueria": "cat-burger", "Restaurante": "cat-rest", "Lanches": "cat-lanche",
     "Cafeteria": "cat-cafe", "Doces e sorvetes": "cat-doce", "Bar": "cat-bar", "Japonês e asiático": "cat-jap",
     "Carnes e parrilla": "cat-carne", "Mexicano e latino": "cat-mex",
-  };
+  });
   // ordem em que o app lista as comodidades; "Aceita Pet" (Canoas) e "Pet Friendly" (Tour) são a mesma coisa
   const COMOD_ORDEM = ["Acessibilidade", "Estacionamento conveniado", "Estacionamento gratuito", "Opções veganas", "Opções vegetarianas",
     "Opções sem glúten", "Consumo no local", "Pet Friendly / Aceita Pet", "Aceita Take Away", "Exclusivo Takeaway", "Espaço Kids"];
@@ -882,7 +883,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
   // comodidades do cupom e, quando o app mostra por unidade, as de cada unidade (vale se alguma unidade tem)
   const comodSet = (c) => new Set([...comodidadesDe(c), ...(c.outrasUnidades || []).flatMap((u) => u.comodidades || [])].map(comodKey));
   const comodPorUnidade = (c) => (c.outrasUnidades || []).some((u) => Array.isArray(u.comodidades));
-  const GANHE_TXT = { igual_ou_menor: "outro igual ou de menor valor", igual: "outro igual" };
+  const GANHE_TXT = Object.assign(Object.create(null), { igual_ou_menor: "outro igual ou de menor valor", igual: "outro igual" });
   const PREFS_KEY = "cupons-em-dobro:prefs:v1";
 
   /* ---------- datas (horário local) ---------- */
@@ -1202,23 +1203,31 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     ["tour-grande-poa--viva-padaria", "canoas-em-dobro--viva-cafeteria"], ["tour-grande-poa--chiaia-pizzeria", "canoas-em-dobro--pizzaria-chiaia"],
     ["tour-grande-poa--cervejaria-up-beer", "canoas-em-dobro--up-beer"],
   ];
-  const OUTRO_LUGAR = new Set([["poa-em-dobro--porto-burger", "canoas-em-dobro--porto-burger"]].flatMap(([a, b]) => [`${a} ${b}`, `${b} ${a}`]));
+  const OUTRO_LUGAR = [["poa-em-dobro--porto-burger", "canoas-em-dobro--porto-burger"]];
   function gruposPorId(cs) {
     const ws = cs.map((c) => nomeBase(c.nome));
     const pai = cs.map((_, i) => i);
     const raiz = (i) => (pai[i] === i ? i : (pai[i] = raiz(pai[i])));
     const prefixo = (a, b) => a.length > 0 && a.length <= b.length && a.every((w, i) => w === b[i]);
+    // um par de OUTRO_LUGAR nunca fica no mesmo grupo, nem por tabela (um "Porto Burger - Moinhos" no Tour juntaria
+    // o do Poa e o do Canoas): a união que poria os dois juntos não é feita
+    const idx = new Map(cs.map((c, i) => [c.id, i]));
+    const separados = OUTRO_LUGAR.filter(([a, b]) => idx.has(a) && idx.has(b)).map(([a, b]) => [idx.get(a), idx.get(b)]);
+    const une = (i, j) => {
+      const ri = raiz(i), rj = raiz(j);
+      if (ri === rj || separados.some(([a, b]) => { const ra = raiz(a), rb = raiz(b); return (ra === ri && rb === rj) || (ra === rj && rb === ri); })) return;
+      pai[ri] = rj;
+    };
     // um nome-base só é começo de outro se os dois têm a mesma primeira palavra: compara só dentro de cada
     // balde (antes, todos com todos: ~230 mil pares e ~35 ms na abertura com a CPU 4× mais lenta)
     const baldes = new Map();
     ws.forEach((w, i) => { if (!w.length) return; const b = baldes.get(w[0]); b ? b.push(i) : baldes.set(w[0], [i]); });
     for (const b of baldes.values()) for (let x = 0; x < b.length; x++) for (let y = x + 1; y < b.length; y++) {
       const i = b[x], j = b[y];
-      if (cs[i].programa === cs[j].programa || OUTRO_LUGAR.has(`${cs[i].id} ${cs[j].id}`)) continue;
-      if (prefixo(ws[i], ws[j]) || prefixo(ws[j], ws[i])) pai[raiz(i)] = raiz(j);
+      if (cs[i].programa === cs[j].programa) continue;
+      if (prefixo(ws[i], ws[j]) || prefixo(ws[j], ws[i])) une(i, j);
     }
-    const idx = new Map(cs.map((c, i) => [c.id, i]));
-    for (const [a, b] of MESMO_LUGAR) if (idx.has(a) && idx.has(b)) pai[raiz(idx.get(a))] = raiz(idx.get(b));
+    for (const [a, b] of MESMO_LUGAR) if (idx.has(a) && idx.has(b)) une(idx.get(a), idx.get(b));
     const porRaiz = new Map();
     cs.forEach((c, i) => { const r = raiz(i); if (!porRaiz.has(r)) porRaiz.set(r, []); porRaiz.get(r).push(c); });
     const ids = new Map();
@@ -1396,14 +1405,14 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
   // Busca tolerante. Cada palavra vale também pelos sinônimos do assunto; se nem ela nem os sinônimos
   // aparecem em cupom nenhum, valem as palavras parecidas do vocabulário dos cupons (erro de digitação,
   // plural): 1 letra de diferença até 6 letras, 2 a partir de 7 (troca, falta, sobra ou inversão).
-  const SINONIMOS = {
+  const SINONIMOS = Object.assign(Object.create(null), {
     hamburger: ["burger"], hamburgeria: ["burger"], lanche: ["lanches", "xis"], sanduiche: ["sanduiche", "lanche", "xis"],
     pizzaria: ["pizza"], sorvete: ["gelato", "gelateria"], sorveteria: ["sorvete", "gelato", "gelateria"], gelato: ["sorvete"],
     japones: ["japon", "sushi", "temaki"], japonesa: ["japon", "sushi", "temaki"], sushi: ["japon", "temaki"],
     churrasco: ["churrasc", "parrilla", "carnes"], churrascaria: ["churrasc", "parrilla"], parrilla: ["churrasc"], carne: ["carnes", "parrilla", "churrasc"],
     cafeteria: ["cafe"], doceria: ["doces", "confeit"], confeitaria: ["confeit"], doce: ["doces", "confeit"],
     mexicano: ["mexic", "taco", "burrito"], mexicana: ["mexic", "taco", "burrito"], cerveja: ["chopp", "chope", "cervej", "beer"], chopp: ["chope", "cervej", "beer"],
-  };
+  });
   function distanciaAte(a, b, k) { // Damerau (trocas vizinhas) com corte em k: devolve k + 1 se passar
     if (Math.abs(a.length - b.length) > k) return k + 1;
     let ant2 = null, ant = Array.from({ length: b.length + 1 }, (_, j) => j);
@@ -1873,9 +1882,19 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     for (const x of state.turnos) xs.push(["quando", `turno:${x}`, TURNOS.find((t) => t[0] === x)?.[1] || x]);
     for (const x of state.cidades) xs.push(["onde", `cidade:${x}`, x]);
     for (const x of state.shoppings) xs.push(["onde", `shopping:${x}`, x]);
-    for (const x of state.bairros) xs.push(["onde", `bairro:${x}`, x.split("|")[1] || x]);
+    // "Centro" existe em várias cidades: com o nome repetido, o botão diz a cidade (senão dois "Centro ×" iguais)
+    for (const x of state.bairros) { const [cid, b] = x.split("|"); xs.push(["onde", `bairro:${x}`, b ? (cid && bairroRepetido(b) ? `${b} (${cid})` : b) : x]); }
     if (state.raio && state.perto) xs.push(["onde", "raio:", `Até ${state.raio} km`]);
     return xs;
+  }
+  let _bairroRep = { de: null, nomes: null };
+  function bairroRepetido(b) { // o mesmo nome de bairro em mais de uma cidade
+    if (_bairroRep.de !== state.cupons) {
+      const cids = new Map();
+      for (const c of state.cupons) for (const u of unidadesDe(c)) if (u?.bairro) (cids.get(u.bairro) || cids.set(u.bairro, new Set()).get(u.bairro)).add(u.cidade || "");
+      _bairroRep = { de: state.cupons, nomes: new Set([...cids].filter(([, s]) => s.size > 1).map(([k]) => k)) };
+    }
+    return _bairroRep.nomes.has(b);
   }
   function removeFiltro(chave) {
     const i = chave.indexOf(":"), tipo = chave.slice(0, i), v = chave.slice(i + 1);
@@ -2107,7 +2126,8 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
         ? tipos.map((t) => `<button type="button" class="fchip" data-tipo="${esc(t)}" aria-pressed="${state.tipos.has(t)}">${esc(t)} <span class="n">${nCupons(tipoCount[t] || 0)}</span></button>`).join("")
         : '<span class="fnote">Nenhuma categoria do app cadastrada ainda.</span>';
       const comodCount = Object.create(null);
-      for (const c of baseDe("comod")) for (const t of comodSet(c)) comodCount[t] = (comodCount[t] || 0) + 1;
+      // as comodidades se somam (exige todas): o chip conta quem tem ela e as outras já marcadas, como a lista ficaria
+      for (const c of baseDe("comod")) { const cs = comodSet(c); if ([...state.comods].every((m) => cs.has(m))) for (const t of cs) comodCount[t] = (comodCount[t] || 0) + 1; }
       const pos = (t) => { const i = COMOD_ORDEM.indexOf(t); return i < 0 ? 99 : i; };
       const comodProgs = Object.create(null);
       for (const c of state.cupons) for (const t of comodSet(c)) (comodProgs[t] ||= new Set()).add(c.programa);

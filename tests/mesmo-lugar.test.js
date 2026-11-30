@@ -75,3 +75,16 @@ test("mesmo lugar com nomes diferentes se juntam; Porto Burger do Poa e do Canoa
   assert.equal(await outros("poa-em-dobro--porto-burger"), false, "Porto Burger do Poa sozinho");
   assert.equal(await outros("canoas-em-dobro--porto-burger"), false, "Porto Burger do Canoas (Guaíba) sozinho");
 });
+
+test("Porto Burger do Poa e do Canoas não se juntam nem por tabela (um terceiro com o mesmo nome no Tour)", async () => {
+  const pg = await abrir({ ajustar: (docs) => {
+    const base = docs.find((d) => d.programa === "tour-grande-poa");
+    docs.push({ ...base, id: "tour-grande-poa--porto-burger-moinhos", slug: "porto-burger-moinhos", nome: "Porto Burger - Moinhos", ordem: 999, usado: false, favorito: false });
+  } });
+  await busca(pg, "Porto Burger");
+  const ver = async (id) => { await pg.click(`.ticket[data-id="${id}"] [data-outros] > summary`); await espera(pg, 100); await pg.click(`.ticket[data-id="${id}"] [data-act="grupo"]`); await espera(pg, 150); const ids = await pg.$$eval("#grid .ticket", (t) => t.map((x) => x.dataset.id)); await pg.click("#grupo-sair"); await espera(pg, 150); return ids; };
+  const doTour = await ver("tour-grande-poa--porto-burger-moinhos");
+  assert.ok(doTour.length === 2, `o do Tour junta com um só: ${doTour}`);
+  assert.ok(!(doTour.includes("poa-em-dobro--porto-burger") && doTour.includes("canoas-em-dobro--porto-burger")), "Poa e Canoas juntos por tabela");
+  assert.deepEqual(pg.erros, []);
+});
