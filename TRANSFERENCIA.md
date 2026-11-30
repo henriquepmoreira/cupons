@@ -309,7 +309,7 @@ Situação em 30/11/2026, no fim da sessão anterior. Leia este arquivo inteiro 
   - correção: `.prog-pill { position: relative; }`. O `.sr-only` (absoluto) do contador escapava da faixa rolável de programas e alargava a página no celular (rolagem lateral de ~550 px em tela de 390 px).
 - **Mesmo lugar em outro programa (versão 23, 17/11/2026):**
   - `nomeBase(nome)`: sem o que vem depois de " - ", sem apóstrofos, acentos e sinais, "&" vira "e". Dois cupons de **programas diferentes** ficam no mesmo grupo quando um nome-base é o começo do outro, palavra por palavra. Os grupos são fechados por união (union-find), então redes juntam todas as unidades (Spoleto: 1 Poa + 4 Tour + 1 Canoas). Calculado na página, sem campo no banco; em 17/11 eram 197 cartões com aviso e nenhum par errado na conferência manual.
-  - Se aparecer um par errado, a saída é uma lista de exceções em `grupos()`; se faltar um (nomes diferentes no app), uma lista de pares extras.
+  - Par errado (nomes iguais, lugares diferentes): entra em `OUTRO_LUGAR`; par que falta (nomes diferentes no app): entra em `MESMO_LUGAR` (desde a versão 91).
   - Cartão: `<details class="det outros" data-outros>` com resumo por programa ("1 disponível", "já usado", "todos usados") e, aberto, nome, unidade, situação e oferta de cada um. O estado aberto fica em `state.abertos` com a chave `outros:<id>`.
   - "Ver os N juntos" põe `state.grupo = id`: a lista mostra só o grupo, com usados, ignorando busca e filtros. Sai com "Voltar à lista" (foco volta ao botão) ou com qualquer clique em programa, barra ou filtros, ou digitando na busca. Não fica salvo.
   - Marcar como usado: o aviso diz "Ainda tem no Tour Grande Poa e no Canoas em Dobro." quando o grupo tem disponíveis em outros programas.
