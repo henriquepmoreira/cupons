@@ -91,6 +91,7 @@ async function abrirNavegador() {
  * @param {string|Function} [o.init]  script rodado antes da página (window.__mcp, window.__userDocs…)
  * @param {(pg) => Promise<void>} [o.antes]  chamado antes de abrir a página
  * @param {boolean} [o.site]      com a marca do site do Pages (a página registra sw.js, que aqui dá 404)
+ * @param {boolean} [o.app]     site aberto como app (tela inicial): toque e display-mode standalone
  * @param {string} [o.fuso]      fuso horário do aparelho (timezoneId), ex.: "America/Sao_Paulo"
  * @param {boolean} [o.esperarCartoes]  padrão true
  * @param {boolean} [o.compacta]   abre com a lista compacta, o padrão da página (os testes usam a completa,
@@ -102,7 +103,8 @@ async function abrir(o = {}) {
   const ctx = o.contexto || await b.newContext({
     viewport: { width: o.largura || 390, height: o.altura || 844 },
     colorScheme: o.tema || "light",
-    ...(o.fuso ? { timezoneId: o.fuso } : {}), // fuso do aparelho, ex.: "America/Sao_Paulo" (sem isto, o do processo)
+    ...(o.fuso ? { timezoneId: o.fuso } : {}),
+    ...(o.app ? { hasTouch: true, isMobile: true } : {}), // o.app: site aberto pela tela inicial, com toque // fuso do aparelho, ex.: "America/Sao_Paulo" (sem isto, o do processo)
     ...(o.localizacao ? { geolocation: o.localizacao, permissions: ["geolocation"] } : { permissions: [] }),
   });
   const pg = await ctx.newPage();
@@ -115,6 +117,8 @@ async function abrir(o = {}) {
   await pg.addInitScript(`window.__docs = ${JSON.stringify(docs)};window.__atrasoBanco = ${o.atrasoBanco || 0};window.__semBanco = ${!!o.semBanco};window.__lugares = ${JSON.stringify(o.lugares || null)};${bancoFalso}`);
   // o.init: script que roda antes da página (ex.: window.__mcp e window.__userDocs)
   if (o.init) await pg.addInitScript(o.init);
+  // o.app: display-mode standalone (o Chromium dos testes não emula), como o site instalado na tela inicial
+  if (o.app) await pg.addInitScript(() => { const mm = window.matchMedia.bind(window); window.matchMedia = (q) => (/display-mode:\s*standalone/.test(q) ? { matches: true, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} } : mm(q)); });
   if (o.cache) await pg.addInitScript(`try { if (!sessionStorage.getItem("__cache_ok")) { localStorage.setItem("cupons-em-dobro:cache:v1", ${JSON.stringify(JSON.stringify(o.cache))}); sessionStorage.setItem("__cache_ok", "1"); } } catch (_) {}`);
   const prefs = o.compacta ? o.prefs : { lista: "completa", ...(o.prefs || {}) };
   // só antes da primeira abertura: um recarregar no meio do teste lê o que a página gravou

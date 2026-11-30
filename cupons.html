@@ -522,6 +522,8 @@ main.wrap { padding-bottom: 44px; }
 }
 
 /* ---------- toast ---------- */
+/* puxar para atualizar (site instalado na tela inicial, que não tem o recarregar do navegador) */
+.puxar { position: fixed; top: calc(10px + env(safe-area-inset-top, 0px)); left: 50%; translate: -50% 0; z-index: 50; padding: 7px 14px; border-radius: 999px; background: var(--ink); color: var(--bg); font-size: 13.5px; font-weight: 600; box-shadow: var(--shadow); pointer-events: none; }
 .toast {
   position: fixed; left: 50%; translate: -50% 0; z-index: 40; /* acima da tela de filtros */
   bottom: calc(18px + env(safe-area-inset-bottom, 0px));
@@ -2097,6 +2099,8 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
   // Site do GitHub Pages (docs/, com a marca "cupons-site"): só a cópia, sem banco. Marcar e favoritar
   // ficam na carteira do claude.ai, que os cartões e o aviso do topo abrem em outra aba.
   const NO_SITE = !!document.querySelector('meta[name="cupons-site"]');
+  // aberto como app, pela tela inicial (Android: display-mode; iPhone: navigator.standalone)
+  const APP = NO_SITE && (matchMedia("(display-mode: standalone), (display-mode: fullscreen)").matches || navigator.standalone === true);
   const CARTEIRA = "https://claude.ai/artifact/6YpmFkzyRmo1QhkfRksYGc";
   /* Marcar no site (opção "Marcar neste aparelho", desligada por padrão). Cada toque vira uma linha
      { em, id, nome, antes, depois } (antes e depois daquele toque). Junção: por campo — favorito (F) e usado com
@@ -2315,9 +2319,9 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
       setHidden(el, false);
       // aqui o texto só muda por "Marcar neste aparelho" e pela planilha, que já têm aviso: sem fala dupla
       setAttr(el, "aria-live", "off");
-      htmlDe(el).innerHTML = siteM.ligado
+      htmlDe(el).innerHTML = (siteM.ligado
         ? `Cópia da carteira${state.copiaDe ? ` de ${dataHtml(diaLocal(state.copiaDe))}` : ""}. ${siteM.url ? "Os favoritos e usados que você marcar vão para a planilha na hora, e a carteira os aplica ao abrir." : "Os favoritos e usados que você marcar ficam neste aparelho até serem enviados ao Claude."}`
-        : `Cópia da carteira${state.copiaDe ? ` de ${dataHtml(diaLocal(state.copiaDe))}` : ""}, só para consulta: favoritos e usados podem ter mudado depois. Para marcar um cupom, <a href="${CARTEIRA}" target="_blank" rel="noopener">abra a carteira no claude.ai<span aria-hidden="true"> ↗</span><span class="sr-only"> (abre em outra aba)</span></a> ou ligue "Marcar neste aparelho" em Filtros.`;
+        : `Cópia da carteira${state.copiaDe ? ` de ${dataHtml(diaLocal(state.copiaDe))}` : ""}, só para consulta: favoritos e usados podem ter mudado depois. Para marcar um cupom, <a href="${CARTEIRA}" target="_blank" rel="noopener">abra a carteira no claude.ai<span aria-hidden="true"> ↗</span><span class="sr-only"> (abre em outra aba)</span></a> ou ligue "Marcar neste aparelho" em Filtros.`) + (APP ? ' <button type="button" class="linkbtn" id="app-atualizar">Atualizar</button>' : "");
       return;
     }
     if (state.phase === "ready" && state.copiaDe !== null) msg = `Cópia da carteira${state.copiaDe ? ` de ${dataHtml(diaLocal(state.copiaDe))}` : ""}, só para consulta. Favoritos e cupons usados podem ter mudado depois. Quem tem acesso à carteira vê a versão atualizada entrando no claude.ai antes de abrir o link.`;
@@ -3904,6 +3908,33 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     _versaoNova = true;
     if (document.hidden) { guardaPosicaoJa(); location.reload(); return; }
     document.addEventListener("visibilitychange", () => { if (document.hidden) { guardaPosicaoJa(); location.reload(); } });
+  }
+  /* Site aberto como app (adicionado à tela inicial): sem a barra do navegador, não havia como recarregar. Puxar a
+     lista para baixo, no topo da página, recarrega; o botão "Atualizar" do aviso da cópia faz o mesmo (o TalkBack
+     não faz o gesto). Recarregar pega a página e a cópia novas pelo service worker e volta ao mesmo lugar. */
+  function atualizaApp() { guardaPosicaoJa(); location.reload(); }
+  $("notice").addEventListener("click", (e) => { if (e.target.closest("#app-atualizar")) atualizaApp(); });
+  if (APP) {
+    const ind = document.createElement("div"), LIM = 80;
+    ind.className = "puxar"; ind.setAttribute("aria-hidden", "true"); ind.hidden = true; document.body.append(ind);
+    let y0 = null, x0 = 0, dy = 0;
+    const solta = () => { y0 = null; ind.hidden = true; };
+    addEventListener("touchstart", (e) => {
+      y0 = null;
+      // no topo, um dedo só, fora do mapa, dos campos, das linhas que rolam de lado e do Filtros em tela cheia
+      if (e.touches.length !== 1 || scrollY > 0 || e.target.closest?.("#mapa-area, input, select, textarea, .controls, .programs, .filters")) return;
+      y0 = e.touches[0].clientY; x0 = e.touches[0].clientX; dy = 0;
+    }, { passive: true });
+    addEventListener("touchmove", (e) => {
+      if (y0 === null) return;
+      const t = e.touches[0]; dy = t.clientY - y0;
+      if (dy < 0 || scrollY > 0 || Math.abs(t.clientX - x0) > dy) { if (dy > 10 || dy < 0 || scrollY > 0) solta(); return; }
+      ind.hidden = dy < 16;
+      ind.textContent = dy > LIM ? "Solte para atualizar" : "Puxe para atualizar";
+      ind.style.translate = `-50% ${Math.round(Math.min(dy, LIM + 40) / 2)}px`;
+    }, { passive: true });
+    addEventListener("touchend", () => { if (y0 === null) return; if (dy > LIM && scrollY <= 0) { ind.textContent = "Atualizando…"; atualizaApp(); } else solta(); }, { passive: true });
+    addEventListener("touchcancel", solta, { passive: true });
   }
   if (document.querySelector('meta[name="cupons-site"]') && "serviceWorker" in navigator) {
     try {

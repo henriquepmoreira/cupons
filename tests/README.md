@@ -31,7 +31,7 @@ npm test           # página (node:test + Playwright), geocodificador e sincroni
 - `geoJson` troca o conteúdo do `geo.json` (ex.: o compacto publicado);
 - `snapshot` e `regras` servem a cópia publicada e o `regras.json` (sem eles, 404); `site: true` põe a marca do site do Pages (a página registra `sw.js`, que dá 404);
 - lista completa por padrão (os testes leem botões que a compacta esconde); `compacta: true` abre com a compacta, o padrão da página;
-- data e hora fixas (`abrir({ data: "2026-11-20T12:30:00" })`), fuso do aparelho (`fuso: "America/Sao_Paulo"`; sem ele, o do processo), localização simulada (`localizacao`), tema, largura e preferências salvas.
+- data e hora fixas (`abrir({ data: "2026-11-20T12:30:00" })`), site aberto como app (`app: true`: toque e `display-mode: standalone`), fuso do aparelho (`fuso: "America/Sao_Paulo"`; sem ele, o do processo), localização simulada (`localizacao`), tema, largura e preferências salvas.
 
 As verificações conferem relações ("o chip do feriado tem menos cupons que o de hoje") em vez de números exatos, para os testes não quebrarem quando os dados mudam.
 
