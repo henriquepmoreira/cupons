@@ -50,10 +50,24 @@ function chave(url) {
   return u.href;
 }
 
+// resposta 200 que não é o arquivo (página de um proxy ou portal de login, publicação pela metade) não pode tomar o lugar
+// da cópia boa guardada: sem rede depois, o site ficava sem lista
+function valido(k, texto) {
+  if (/\.(json|webmanifest)$/.test(k)) { try { JSON.parse(texto); return true; } catch (_) { return false; } }
+  if (k.endsWith("/index.html")) return texto.includes('name="cupons-site"');
+  return true;
+}
+
 async function avisa(k) {
   const tipo = k.endsWith("/snapshot.json") ? "snapshot" : k.endsWith("/index.html") ? "pagina" : null;
   if (!tipo) return;
   for (const c of await self.clients.matchAll({ type: "window" })) c.postMessage({ tipo });
+  // a página nova é descoberta pelo próprio carregamento da aba, que ainda não recebe mensagens: o aviso se perdia e a
+  // versão nova só entrava na abertura seguinte. Repete depois de 1 s e de 3 s (a página ignora repetições).
+  if (tipo === "pagina") for (const ms of [1000, 2000]) {
+    await new Promise((r) => setTimeout(r, ms));
+    for (const c of await self.clients.matchAll({ type: "window" })) c.postMessage({ tipo });
+  }
 }
 
 self.addEventListener("fetch", (e) => {
@@ -79,7 +93,9 @@ self.addEventListener("fetch", (e) => {
     const velhoTexto = velho ? velho.clone().text() : null;
     const rede = fetch(k, { cache: "no-cache" }).then(async (r) => {
       if (!r.ok) return r;
-      const mudou = velhoTexto && (await velhoTexto) !== (await r.clone().text());
+      const texto = await r.clone().text();
+      if (!valido(k, texto)) return velho ? null : r; // não guarda nem avisa; com cópia guardada, ela continua valendo
+      const mudou = velhoTexto && (await velhoTexto) !== texto;
       await c.put(k, r.clone()); // guarda antes de avisar: a página relê e já recebe a versão nova
       if (mudou) await avisa(k);
       return r;

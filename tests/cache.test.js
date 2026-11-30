@@ -198,3 +198,15 @@ test("cupons com campos de tipo errado (banco ou cópia) não derrubam a página
     await pg.context().close();
   }
 });
+
+// décima primeira rodada: com a cópia estragada, a página ficava sem lista e ignorava o aviso de cópia nova do service worker
+test("site sem lista (cópia estragada) se recupera com o aviso de cópia nova", async () => {
+  const pg = await abrir({ site: true, semBanco: true, esperarCartoes: false, antes: (p) => p.route("https://cupons.test/snapshot.json", (r) => r.fulfill({ contentType: "text/html", body: "<html>portal</html>" })) });
+  await pg.waitForTimeout(1500);
+  assert.equal(await pg.$$eval("#grid .ticket", (t) => t.length), 0, "sem lista com a cópia estragada");
+  await pg.unroute("https://cupons.test/snapshot.json");
+  await pg.route("https://cupons.test/snapshot.json", (r) => r.fulfill({ contentType: "application/json", body: JSON.stringify({ geradoEm: "2026-11-29", cupons: cupons() }) }));
+  await pg.evaluate(() => navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: { tipo: "snapshot" } })));
+  await pg.waitForSelector("#grid .ticket", { timeout: 5000 });
+  assert.deepEqual(pg.erros, []);
+});
