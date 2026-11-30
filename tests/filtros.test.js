@@ -1,7 +1,7 @@
 // Comodidades (aviso "só Tour", atalhos Pet e Kids) e largura no celular.
 const { test, after } = require("node:test");
 const assert = require("node:assert/strict");
-const { abrir, fechar, aba, fecharFiltros, texto, numero, espera } = require("./lib/pagina");
+const { abrir, fechar, aba, fecharFiltros, texto, numero, espera, busca } = require("./lib/pagina");
 
 after(fechar);
 
@@ -264,4 +264,19 @@ test("busca tolerante: sinônimos e plural acham o mesmo; erro de digitação ac
   await bu(pg, "spoleto");
   assert.doesNotMatch(await tx(pg, "#result-count"), /aproximada/);
   assert.equal(await n("xyzwq"), 0);
+});
+
+// décima segunda rodada: erro de digitação numa palavra que existe dentro de outras ("rado" em "dourado") não era corrigido
+// e a lista ficava vazia; "buguer" não chegava a "burguer" (guardado como "burger")
+test("busca com erro de digitação que dava lista vazia acha o cupom", async () => {
+  const pg = await abrir({ prefs: { lista: "completa", status: "todos" } });
+  for (const [q, nome] of [["Rádo Agulha", "Rádio Agulha"], ["Jaca Buguer", "Jaca Burguer"]]) {
+    await busca(pg, q);
+    const nomes = await pg.$$eval("#grid .ticket .tname", (t) => t.map((x) => x.textContent.trim()));
+    assert.ok(nomes.some((n) => n.startsWith(nome)), `${q} → ${nome} (${nomes.slice(0, 3)})`);
+    assert.match(await texto(pg, "#result-count"), /Busca aproximada/);
+  }
+  await busca(pg, "pizza zzzzqq");
+  assert.equal(await pg.$$eval("#grid .ticket", (t) => t.length), 0, "palavra sem nada parecido continua sem resultado");
+  assert.deepEqual(pg.erros, []);
 });
