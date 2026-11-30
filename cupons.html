@@ -815,7 +815,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
      sumiam do leitor de tela (e o Desfazer não podia ser tocado) -->
 <p class="sr-only" id="sr-status" role="status" aria-live="polite" aria-atomic="true"></p>
 <p class="sr-only" id="sr-aviso" role="status" aria-live="polite" aria-atomic="true"></p>
-<div class="toast" id="toast" hidden><span id="toast-msg"></span><button type="button" id="toast-undo" hidden>Desfazer</button></div>
+<div class="toast" id="toast" role="region" aria-label="Aviso" hidden><span id="toast-msg"></span><button type="button" id="toast-undo" hidden>Desfazer</button></div>
 
 
 <script>
@@ -2284,7 +2284,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
       }
       if (siteM.url) siteM.erro = false;
       salvaSite();
-      if (mudou) renderQuieto();
+      if (mudou) renderDeFora();
     } catch (_) { if (siteM.url) { siteM.erro = true; renderQuieto(); } } // só leitura: em silêncio, fica a cópia
     _buscando = false;
   }
@@ -2312,6 +2312,8 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     renderSite();
     if (state.phase === "ready" && NO_SITE && state.copiaDe !== null) {
       setHidden(el, false);
+      // aqui o texto só muda por "Marcar neste aparelho" e pela planilha, que já têm aviso: sem fala dupla
+      setAttr(el, "aria-live", "off");
       htmlDe(el).innerHTML = siteM.ligado
         ? `Cópia da carteira${state.copiaDe ? ` de ${dataHtml(diaLocal(state.copiaDe))}` : ""}. ${siteM.url ? "Os favoritos e usados que você marcar vão para a planilha na hora, e a carteira os aplica ao abrir." : "Os favoritos e usados que você marcar ficam neste aparelho até serem enviados ao Claude."}`
         : `Cópia da carteira${state.copiaDe ? ` de ${dataHtml(diaLocal(state.copiaDe))}` : ""}, só para consulta: favoritos e usados podem ter mudado depois. Para marcar um cupom, <a href="${CARTEIRA}" target="_blank" rel="noopener">abra a carteira no claude.ai<span aria-hidden="true"> ↗</span><span class="sr-only"> (abre em outra aba)</span></a> ou ligue "Marcar neste aparelho" em Filtros.`;
@@ -2623,6 +2625,15 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
   let anuncioTimer = null, ultimoAnuncio = "", silenciarAnuncio = false;
   // o que não vem de um toque da pessoa não anuncia o total (o minuto que passa, o GPS, outro aparelho)
   function renderQuieto() { const s = silenciarAnuncio; silenciarAnuncio = true; try { render(); } finally { silenciarAnuncio = s; } }
+  // mudança de outro aparelho (banco, planilha ou outra aba): sem anunciar o total; se o cartão em que o leitor
+  // estava saiu da lista, o foco foi ao vizinho e o leitor ouve por quê (no site, antes, o foco pulava calado)
+  function renderDeFora() {
+    const f = document.activeElement?.closest?.(".ticket")?.dataset.id || null;
+    renderQuieto();
+    if (!f || document.querySelector(`.ticket[data-id="${CSS.escape(f)}"]`)) return;
+    const c = state.cupons.find((x) => x.id === f);
+    falaAviso(c?.usado ? `${c.nome} foi marcado como usado em outro aparelho.` : `${c ? c.nome : "O cupom"} saiu da lista.`);
+  }
   // Sem fala repetida: o total não é anunciado quando a mesma ação já falou um aviso (toast: "Cupons em ordem
   // do mais perto…") nem quando o foco foi para o próprio total (o leitor já o leu ao receber o foco).
   let avisoEm = -1e9;
@@ -3133,7 +3144,6 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     col.onSnapshot((snap) => {
       if (state.deCache && snap.metadata.fromCache && !snap.size) return; // cache vazio da plataforma: fica a lista guardada
       const jaHavia = state.phase === "ready" && state.cupons.length > 0;
-      const cartaoFocado = document.activeElement?.closest?.(".ticket")?.dataset.id || null;
       state.cupons = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
       for (const c of state.cupons) for (const g in GRUPOS) { const e = emCampo(c, g); if (e) viu(e); }
       if (!snap.metadata.fromCache) {
@@ -3142,15 +3152,8 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
         if (_pendGuardados.length) enviaPendGuardados();
         guardaCache();
       } else if (snap.size) state.phase = "ready";
-      // mudança de outro aparelho: sem anunciar o total no meio da leitura
-      if (jaHavia) silenciarAnuncio = true;
-      try { render(); } finally { silenciarAnuncio = false; }
+      if (jaHavia) renderDeFora(); else render();
       setTimeout(() => { reafirma(); confirmaPeloBanco(); }, 0);
-      // o cartão focado saiu da lista: o foco foi ao vizinho; diz por quê
-      if (jaHavia && cartaoFocado && !document.querySelector(`.ticket[data-id="${CSS.escape(cartaoFocado)}"]`)) {
-        const c = state.cupons.find((x) => x.id === cartaoFocado);
-        falaAviso(c?.usado ? `${c.nome} foi marcado como usado em outro aparelho.` : `${c ? c.nome : "O cupom"} saiu da lista.`);
-      }
     }, (err) => {
       clearTimeout(slowTimer);
       state.slow = false;
@@ -3600,6 +3603,8 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
   $("site-url").value = siteM.url;
   function salvaUrl() {
     const v = $("site-url").value.trim();
+    // o campo continua dizendo "inválido" ao leitor depois que o aviso some
+    setAttr($("site-url"), "aria-invalid", String(!!v && !URL_PLANILHA.test(v)));
     if (v && !URL_PLANILHA.test(v)) { toast("Endereço inválido: copie o endereço do aplicativo da Web do Apps Script, que termina em /exec."); return; }
     recarregaSite();
     if (v !== siteM.url) siteM.lidoAte = ""; // outra planilha: lê desde a cópia
@@ -3621,7 +3626,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
       if (state.copiaDe !== null && siteM.copia > (state.copiaDe || "")) { carregaCopia("nodb"); return; }
       if (state.copiaDe !== null) state.readOnly = !siteM.ligado;
       if (document.activeElement !== $("site-url")) $("site-url").value = siteM.url;
-      renderQuieto();
+      renderDeFora();
     });
     addEventListener("online", enviaFila);
     document.addEventListener("visibilitychange", () => { if (!document.hidden) { enviaFila(); buscaPlanilha(); } });

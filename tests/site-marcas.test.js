@@ -170,8 +170,8 @@ test("site: axe sem violações com a opção ligada, o aviso de marcas e o Filt
   await pg.locator("#grid .ticket .heart").first().click();
   await espera(pg, 100);
   const roda = async () => {
-    // o aviso passageiro fica fora dos marcos de propósito (funciona com o Filtros aberto); os outros testes de axe rodam sem ele
-    await pg.evaluate(() => { scrollTo(0, 0); document.getElementById("toast").hidden = true; });
+    // com o aviso na tela: desde a rodada 22 ele é um marco ("Aviso"), fora do main (funciona com o Filtros aberto)
+    await pg.evaluate(() => scrollTo(0, 0));
     if (!(await pg.evaluate(() => !!window.axe))) await pg.addScriptTag({ content: axe });
     return pg.evaluate(async () => (await window.axe.run(document, { runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"] }))
       .violations.map((v) => `${v.id}: ${v.nodes.slice(0, 3).map((n) => n.target.join(" ")).join(" | ")}`));
@@ -179,4 +179,55 @@ test("site: axe sem violações com a opção ligada, o aviso de marcas e o Filt
   assert.deepEqual(await roda(), []);
   await abrirFiltros(pg);
   assert.deepEqual(await roda(), []);
+});
+
+// rodadas 19 a 22 de estresse para o TalkBack (30/11/2026): o que entrou depois da versão 66
+const falas = (pg) => pg.evaluate(() => {
+  window.__falas = [];
+  new MutationObserver((ms) => { for (const m of ms) { const n = m.target.nodeType === 1 ? m.target : m.target.parentElement;
+    const r = n?.closest('[aria-live]:not([aria-live="off"]),[role="status"]:not([aria-live="off"])'); const t = r?.textContent.trim(); if (t) window.__falas.push(t); } })
+    .observe(document.body, { childList: true, characterData: true, subtree: true });
+});
+test("TalkBack: ligar e desligar \"Marcar neste aparelho\" fala uma coisa só (o aviso do topo muda calado)", async () => {
+  const pg = await abrir({ site: true, semBanco: true, snapshot: snapshot(), data: "2026-11-28T12:00:00" });
+  await espera(pg, 1200);
+  await abrirFiltros(pg);
+  for (const ligado of [true, false]) {
+    await falas(pg);
+    await pg.click("#site-marcar");
+    await espera(pg, 900);
+    const f = [...new Set(await pg.evaluate(() => window.__falas))];
+    assert.equal(f.length, 1, JSON.stringify(f));
+    assert.match(f[0], ligado ? /ligado/ : /desligado/);
+  }
+});
+
+test("TalkBack: cupom em que o leitor está, marcado como usado em outro aparelho pela planilha, diz por que o foco mudou", async () => {
+  const { carrega, ligar, URL } = require("./lib/appsscript");
+  const as = carrega();
+  const pg = await abrir({ site: true, semBanco: true, snapshot: snapshot(), data: "2026-11-28T12:00:00", antes: (p) => ligar(p, as),
+    init: `if (!sessionStorage.getItem("__ok")) { localStorage.setItem("cupons-em-dobro:site-marcas:v1", ${JSON.stringify(JSON.stringify({ ligado: true, url: URL }))}); sessionStorage.setItem("__ok", "1"); }` });
+  await espera(pg, 1500);
+  const a = await pg.$eval("#grid .ticket:nth-child(3)", (t) => ({ id: t.dataset.id, nome: t.querySelector(".tname").textContent }));
+  await pg.evaluate((id) => document.querySelector(`.ticket[data-id="${id}"] .tname`).focus(), a.id);
+  await falas(pg);
+  const N = { favorito: false, usado: false, usadoEm: null };
+  as.post(JSON.stringify({ aparelho: "outro", marcas: [{ em: "2026-11-28T15:00:01.000Z", id: a.id, nome: a.nome, antes: N, depois: { ...N, usado: true, usadoEm: "2026-11-28" } }] }));
+  await pg.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await espera(pg, 1500);
+  assert.equal(await pg.$(`#grid .ticket[data-id="${a.id}"]`), null, "saiu dos disponíveis");
+  assert.ok(await pg.evaluate(() => !!document.activeElement.closest(".ticket")), "foco no vizinho");
+  assert.deepEqual([...new Set(await pg.evaluate(() => window.__falas))], [`${a.nome} foi marcado como usado em outro aparelho.`]);
+});
+
+test("TalkBack: aviso (toast) num marco com nome e endereço inválido da planilha marcado no campo", async () => {
+  const pg = await abrir({ site: true, semBanco: true, snapshot: snapshot(), data: "2026-11-28T12:00:00" });
+  await liga(pg);
+  assert.equal(await pg.getAttribute("#toast", "role"), "region");
+  assert.equal(await pg.getAttribute("#toast", "aria-label"), "Aviso");
+  await abrirFiltros(pg);
+  await pg.fill("#site-url", "lixo"); await pg.click("#site-url-ok"); await espera(pg, 100);
+  assert.equal(await pg.getAttribute("#site-url", "aria-invalid"), "true");
+  await pg.fill("#site-url", ""); await pg.click("#site-url-ok"); await espera(pg, 100);
+  assert.equal(await pg.getAttribute("#site-url", "aria-invalid"), "false");
 });
