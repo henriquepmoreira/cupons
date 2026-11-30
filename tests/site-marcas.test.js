@@ -270,3 +270,21 @@ test("app (tela inicial): botão Atualizar no aviso da cópia (o TalkBack não f
   assert.equal(await web.locator("#app-atualizar").count(), 0, "no navegador, o recarregar dele basta");
   assert.equal(await web.locator(".puxar").count(), 0);
 });
+// décima segunda rodada: no alto da página ficam os programas, os atalhos e a busca, e a puxada que começava neles não valia
+test("app: puxar começando nos programas ou na busca (sem cursor) recarrega; com o cursor na busca, não", async () => {
+  const pg = await abrir({ site: true, semBanco: true, snapshot: snapshot(), data: "2026-11-28T12:00:00", app: true });
+  let recargas = 0; pg.on("load", () => recargas++);
+  const centro = async (sel) => { const b = await pg.locator(sel).first().boundingBox(); return [Math.round(b.x + b.width / 2), Math.round(b.y + b.height / 2)]; };
+  for (const sel of [".prog-pill", "#q"]) {
+    await pg.evaluate(() => { document.activeElement?.blur(); scrollTo(0, 0); }); await pg.waitForTimeout(150);
+    const [x, y] = await centro(sel);
+    const antes = recargas;
+    assert.equal(await puxa(pg, y, y + 200, x), "Solte para atualizar", sel);
+    await pg.waitForLoadState("load"); await pg.waitForSelector(".ticket"); await pg.waitForTimeout(300);
+    assert.equal(recargas, antes + 1, `recarrega começando em ${sel}`);
+  }
+  await pg.focus("#q"); await pg.evaluate(() => scrollTo(0, 0)); await pg.waitForTimeout(100);
+  const [x, y] = await centro("#q");
+  await puxa(pg, y, y + 200, x); await pg.waitForTimeout(500);
+  assert.equal(recargas, 2, "com o cursor na busca, arrastar é do texto");
+});

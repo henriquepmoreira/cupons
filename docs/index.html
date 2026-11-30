@@ -1423,16 +1423,23 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     const chave = words.join(" ");
     if (_alt.de === state.cupons && _alt.chave === chave) return _alt;
     const aprox = [];
-    const alts = words.map((w) => {
+    // forcar: a busca exata não achou cupom nenhum ("rado agulha": "rado" existe dentro de "dourado", então o erro de
+    // digitação de "radio" não era corrigido e a lista ficava vazia); aí toda palavra de 4+ letras vale pelas parecidas
+    const monta = (forcar) => words.map((w) => {
       // plural vale também pelo singular ("pizzas" acha "pizza", "lanches" acha "lanche")
       const sing = w.length >= 5 && w.endsWith("s") ? [w.slice(0, -1)] : [];
       const xs = [w, ...sing, ...(SINONIMOS[w] || []), ...sing.flatMap((x) => SINONIMOS[x] || [])];
-      if (w.length < 4 || state.cupons.some((c) => { const h = hayDe(c); return xs.some((x) => h.includes(x)); })) return xs;
+      if (w.length < 4 || (!forcar && state.cupons.some((c) => { const h = hayDe(c); return xs.some((x) => h.includes(x)); }))) return xs;
       const k = w.length >= 7 ? 2 : 1;
-      const parecidas = vocabulario().filter((t) => distanciaAte(w, t, k) <= k || (t.length > w.length && distanciaAte(w, t.slice(0, w.length), k) <= k));
+      // "burguer" vira "burger" no texto de busca (norm): o erro de digitação de "burguer" é comparado com as duas grafias
+      const perto = (t) => distanciaAte(w, t, k) <= k || (t.length > w.length && distanciaAte(w, t.slice(0, w.length), k) <= k);
+      const parecidas = vocabulario().filter((t) => !xs.includes(t) && (perto(t) || (t.includes("burger") && perto(t.replace(/burger/g, "burguer")))));
       if (parecidas.length) aprox.push({ w, por: parecidas.slice().sort((a, b) => a.length - b.length).slice(0, 3) });
       return parecidas.length ? [...xs, ...parecidas] : xs;
     });
+    let alts = monta(false);
+    const acha = (as) => state.cupons.some((c) => { const h = hayDe(c); return as.every((xs) => xs.some((x) => h.includes(x))); });
+    if (words.length > 1 && !acha(alts)) { const antes = aprox.splice(0); const f = monta(true); if (acha(f)) alts = f; else aprox.splice(0, aprox.length, ...antes); }
     _alt = { de: state.cupons, chave, alts, aprox };
     return _alt;
   }
@@ -3922,8 +3929,11 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     const solta = () => { y0 = null; ind.hidden = true; };
     addEventListener("touchstart", (e) => {
       y0 = null;
-      // no topo, um dedo só, fora do mapa, dos campos, das linhas que rolam de lado e do Filtros em tela cheia
-      if (e.touches.length !== 1 || scrollY > 0 || e.target.closest?.("#mapa-area, input, select, textarea, .controls, .programs, .filters")) return;
+      // no topo, um dedo só, fora do mapa e do Filtros em tela cheia. Vale também nas linhas que rolam de lado (programas,
+      // atalhos) e na busca, que ficam justamente no alto: arrastar de lado é descartado pela direção do gesto, e a busca
+      // só fica de fora quando está em uso (com o cursor nela, arrastar mexe no texto)
+      const campo = e.target.closest?.("input, textarea, select");
+      if (e.touches.length !== 1 || scrollY > 0 || e.target.closest?.("#mapa-area, .filters") || (campo && (campo === document.activeElement || campo.tagName === "SELECT"))) return;
       y0 = e.touches[0].clientY; x0 = e.touches[0].clientX; dy = 0;
     }, { passive: true });
     addEventListener("touchmove", (e) => {
