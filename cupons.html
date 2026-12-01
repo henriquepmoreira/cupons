@@ -1275,13 +1275,14 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
   // formatadores criados uma vez (toLocaleString cria um a cada chamada)
   const NUM1 = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 }), NUM0 = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 });
   const kmTxt = (km) => (km < 10 ? NUM1 : NUM0).format(km);
-  const fmtKm = (km) => (km < 1 ? `${Math.max(50, Math.round(km * 20) * 50)} m` : `${kmTxt(km)} km`);
+  const metros = (km) => Math.max(50, Math.round(km * 20) * 50); // de 50 em 50; 975 m já é "1 km"
+  const fmtKm = (km) => (metros(km) < 1000 ? `${metros(km)} m` : `${kmTxt(km)} km`);
   /* tempo estimado a partir da linha reta: a pé até 1,5 km (caminho ~30% maior, 4,8 km/h);
      acima disso de carro (caminho ~40% maior, ~25 km/h na cidade, mais 2 min para sair e estacionar) */
   const minutosAte = (km) => (km <= 1.5 ? { min: Math.max(1, Math.round(km * 16)), modo: "a pé" } : { min: Math.round(km * 3.4 + 2), modo: "de carro" });
   const tempoTxt = (km) => { const t = minutosAte(km); return `${t.modo === "de carro" ? "~" : ""}${t.min} min ${t.modo}`; };
   const falaTempo = (km) => { const t = minutosAte(km); return `cerca de ${t.min} ${t.min === 1 ? "minuto" : "minutos"} ${t.modo}`; };
-  const falaKm = (km) => (km < 1 ? `${Math.max(50, Math.round(km * 20) * 50)} metros` : `${kmTxt(km)} quilômetros`);
+  const falaKm = (km) => (metros(km) < 1000 ? `${metros(km)} metros` : `${kmTxt(km)} quilômetros`);
   let _bairrosRef = { geo: null, n: -1, mapa: new Map() };
   function bairrosRef() { // "cidade|bairro" -> { lat, lng, bairro, cidade }: média das unidades com endereço no bairro
     if (_bairrosRef.geo === state.geo && _bairrosRef.n === state.cupons.length) return _bairrosRef.mapa;
@@ -1335,7 +1336,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     ["Shopping Praia de Belas", /praia de belas\D*1181\b|shopping praia de belas/],
     ["Shopping Total", /cristovao colombo\D*545\b/],
     ["Stop Food Park", /boqueirao\D*2221\b|stop food park/],
-    ["Viva Open Mall", /nilo pecanha\D*3228\b|open mall/],
+    ["Viva Open Mall", /nilo pecanha\D*3228\b|viva open mall/],
     ["5ª Avenida Center", /vinte e quatro de outubro\D*111\b|avenida center/],
   ];
   const shoppingDaUnidade = (u) => { const e = norm(u?.endereco || ""); return (SHOPPINGS.find(([, re]) => re.test(e)) || [])[0] || null; };
@@ -1772,7 +1773,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
         <span class="mini">${esc(ondeFica(x))}${mesmaUnidade(c, x) ? " (mesma unidade)" : ""}${SEP}${st}</span>
         <span class="mini">${mesmaOferta(x, c) ? "Mesma oferta: " : '<span class="dif">Oferta diferente:</span> '}${esc(oferta)}</span></li>`;
     }).join("");
-    const total = outros.length + 1;
+    const total = (grupos().get(c.id) || []).length || outros.length + 1; // o grupo inteiro (Spoleto: 4 do Tour)
     return `<details class="det outros"${abertoOutros ? " open" : ""} data-outros="${esc(c.id)}">
       <summary>${duplo(`Também em ${vis}`, fala)}${sug ? `<span class="sug">${sug.vis === sug.fala ? esc(sug.vis) : duplo(sug.vis, sug.fala)}</span>` : ""}</summary>
       <div class="det-body">${!abertoOutros ? "" : `<ul>${itens}</ul>

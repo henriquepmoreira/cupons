@@ -345,3 +345,14 @@ test('buscar "constructor" ou "__proto__" não quebra a lista; dado "constructor
   assert.doesNotMatch(await pg.$eval("#grid .ticket", (e) => e.className), /function|native/);
   assert.deepEqual(pg.erros, []);
 });
+
+test('"Moinhos Open Mall" (Canoas) não conta como Viva Open Mall (Porto Alegre)', async () => {
+  const pg = await abrir({ largura: 1280, prefs: { lista: "completa", status: "todos" } });
+  await aba(pg, "onde");
+  await pg.click('#f-shopping button[data-shopping="Viva Open Mall"]');
+  await espera(pg, 200);
+  while (await pg.$("#mais:not([hidden]) #mais-btn")) { await pg.click("#mais-btn"); await espera(pg, 100); }
+  const ids = await pg.$$eval("#grid .ticket", (t) => t.map((x) => x.dataset.id));
+  assert.ok(ids.includes("poa-em-dobro--mercado-brasco"), "o do Viva Open Mall está");
+  assert.ok(!ids.includes("canoas-em-dobro--camarao-express"), "o do Moinhos Open Mall, em Canoas, não");
+});

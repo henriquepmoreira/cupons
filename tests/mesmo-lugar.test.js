@@ -95,3 +95,16 @@ test("sugestão de uso compara com este cartão: dois do Tour na mesma unidade n
   const sug = await pg.$eval('.ticket[data-id="poa-em-dobro--spoleto"] [data-outros] .sug', (e) => e.querySelector("[aria-hidden]")?.textContent || e.textContent);
   assert.match(sug, /^Use primeiro o do Tour Grande Poa: vence em 05\/03\/27, 31 dias antes deste\./, sug);
 });
+
+test('"Ver os N juntos" conta o grupo inteiro, também os do mesmo programa (Spoleto: 4 do Tour)', async () => {
+  const pg = await abrir({ prefs: { lista: "completa", status: "todos" } });
+  await busca(pg, "Spoleto Iguatemi");
+  const id = "tour-grande-poa--spoleto-iguatemi";
+  await pg.click(`.ticket[data-id="${id}"] [data-outros] > summary`);
+  await espera(pg, 100);
+  const n = numero(await texto(pg, `.ticket[data-id="${id}"] [data-act="grupo"]`));
+  await pg.click(`.ticket[data-id="${id}"] [data-act="grupo"]`);
+  await espera(pg, 200);
+  assert.equal(await cartoes(pg), n);
+  assert.equal(numero(await texto(pg, "#result-count")), n);
+});
