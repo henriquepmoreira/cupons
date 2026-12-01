@@ -26,8 +26,10 @@ Decisão contra o banco exportado como ele está: valem as linhas mais novas que
 horas já decididas (registro e o "aplicados" da carteira, --site) só barram linhas MAIS VELHAS que elas; a mesma
 linha é decidida de novo, porque a carteira anota antes de o banco confirmar e o banco pode ter recuado depois
 (gravação concorrente de outra carteira com hora menor). Sem mudança, dá "igual". Mesma hora: vence o maior valor
-no texto (chave). As linhas da planilha entram todas (ela é lida inteira); as dos arquivos do "Enviar marcas", só as
-que chegaram depois de --desde (padrão: o sincronizadoAte de data/site/sincronizado.json). Linhas fora das regras
+no texto (chave). As linhas da planilha e as dos arquivos do "Enviar marcas" entram todas: uma linha velha reenviada
+perde para a hora que o campo já tem. Antes, as dos arquivos eram cortadas pelo sincronizadoAte do registro (a hora
+da exportação mais nova já aplicada); com dois aparelhos, o arquivo do outro, exportado antes, era descartado em
+silêncio ("0 a aplicar") se chegasse depois. --desde (dado à mão) ainda corta as dos arquivos. Linhas fora das regras
 do Apps Script (editadas à mão: sim/não em texto, hora em outro formato, JSON quebrado) são ignoradas.
 
 Uso:
@@ -185,12 +187,13 @@ def main():
     ap.add_argument("--saida", help="pasta dos patches (padrão: <banco>/../marcas-do-site)")
     ap.add_argument("--registrar", action="store_true", help="grava data/site/sincronizado.json")
     ap.add_argument("--registro", default=str(REGISTRO), help=argparse.SUPPRESS)  # outro arquivo (testes)
-    ap.add_argument("--desde", help="só linhas que chegaram depois desta hora (padrão: registro e --site)")
+    ap.add_argument("--desde", help="arquivos do Enviar marcas: só linhas exportadas depois desta hora (padrão: todas)")
     a = ap.parse_args()
     reg = le_json(a.registro)
     site = le_json(a.site) if a.site else {}
     site = site.get("data", site)  # a exportação do ArtifactData pode vir com o documento em "data"
-    desde = a.desde if a.desde is not None else reg.get("sincronizadoAte", "")
+    desde = reg.get("sincronizadoAte", "")  # até onde o registro já chegou (só anda para frente)
+    corte = a.desde or ""  # arquivos: sem corte por padrão (ver o começo)
     bancodir = pathlib.Path(a.banco)
     saida = pathlib.Path(a.saida) if a.saida else bancodir.resolve().parent / "marcas-do-site"
 
@@ -214,8 +217,8 @@ def main():
     junta(barreira, reg.get("marcasEm", {}))
     junta(barreira, site.get("aplicados", {}))
     todas = le_arquivos(a.arquivos)
-    # da planilha, todas (ela é lida inteira); dos arquivos do "Enviar marcas", só as que chegaram depois de --desde
-    linhas = [l for l in todas if l["aparelho"] != "carteira" and (l.get("planilha") or l["recebido"] > desde)]
+    # todas as da planilha (ela é lida inteira) e as dos arquivos (com --desde, só as exportadas depois dele)
+    linhas = [l for l in todas if l["aparelho"] != "carteira" and (l.get("planilha") or l["recebido"] > corte)]
     da_carteira = [l for l in todas if l["aparelho"] == "carteira"]
     chegou = max([desde] + [l["recebido"] for l in linhas if l["recebido"] > desde])
     print(f"{len(linhas)} linhas do site ({sum(1 for l in linhas if l['recebido'] > desde)} chegaram depois de {desde or 'o começo'})")
