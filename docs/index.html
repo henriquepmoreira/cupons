@@ -2417,7 +2417,10 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     const naTela = (t) => { const r = t.getBoundingClientRect(); return r.bottom > topo + 40 && r.top < innerHeight; };
     const comFoco = document.activeElement?.closest?.(".ticket");
     const cartao = comFoco && naTela(comFoco) ? comFoco : [...document.querySelectorAll("#grid .ticket")].find(naTela);
-    try { sessionStorage.setItem(POS_KEY, JSON.stringify({ sig: assinaturaLista, limite: state.limite, y: Math.round(scrollY), cartao: cartao?.dataset.id || null })); } catch (_) {}
+    // e os vizinhos: se o cupom sumir da lista (usado ou apagado em outro aparelho), o foco vai ao seguinte, não ao topo
+    const todos = [...document.querySelectorAll("#grid .ticket")], i = todos.indexOf(cartao);
+    const cartoes = i < 0 ? [] : [i, i + 1, i + 2, i + 3, i + 4, i - 1].map((j) => todos[j]?.dataset.id).filter(Boolean);
+    try { sessionStorage.setItem(POS_KEY, JSON.stringify({ sig: assinaturaLista, limite: state.limite, y: Math.round(scrollY), cartao: cartao?.dataset.id || null, cartoes })); } catch (_) {}
   }
   function guardaPosicao() {
     clearTimeout(_posTimer);
@@ -2557,7 +2560,8 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
       if (!assinaturaLista && posicaoSalva && posicaoSalva.sig === sig) {
         rolarPara = posicaoSalva.y;
         // o Chrome do Android recarrega abas descartadas: o leitor de tela volta ao cupom em que estava, não ao topo
-        if (posicaoSalva.cartao) focoAoVoltar = `.ticket[data-id="${CSS.escape(posicaoSalva.cartao)}"] .tname`;
+        const ids = Array.isArray(posicaoSalva.cartoes) ? posicaoSalva.cartoes.filter((x) => typeof x === "string") : [posicaoSalva.cartao].filter((x) => typeof x === "string");
+        if (ids.length) focoAoVoltar = ids.map((x) => `.ticket[data-id="${CSS.escape(x)}"] .tname`);
       }
       assinaturaLista = sig;
     }
@@ -2925,7 +2929,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     if (mapaAberto && window.L && state.geo) desenhaMapa(false);
     restauraFoco(sels);
     focoSumiu(tinhaFoco);
-    if (focoAoVoltar) { const el = document.querySelector(focoAoVoltar); focoAoVoltar = null; if (el && document.activeElement === document.body) el.focus({ preventScroll: true }); }
+    if (focoAoVoltar) { const el = focoAoVoltar.map((x) => document.querySelector(x)).find(Boolean); focoAoVoltar = null; if (el && document.activeElement === document.body) el.focus({ preventScroll: true }); }
     focoPendente = null;
     if (rolarPara !== null) { const y = rolarPara; rolarPara = null; requestAnimationFrame(() => scrollTo(0, y)); }
     guardaPosicao();
@@ -3049,7 +3053,13 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     if (c) Object.assign(c, antes);
     return c ? ` ${c.nome} ficou como estava.` : "";
   }
+  // Gravações a caminho valem por cima da lista que o banco manda nesse meio-tempo: com dois toques rápidos, a lista
+  // da 1ª gravação chegava antes da 2ª terminar, o coração voltava atrás e o 3º toque invertia o valor errado
+  const _emVoo = new Map(); // id -> { n, patch }
+  const sobrepoeEmVoo = () => { if (!_emVoo.size) return; const por = new Map(state.cupons.map((c) => [c.id, c])); for (const [id, v] of _emVoo) { const c = por.get(id); if (c) Object.assign(c, v.patch); } };
   function envia(id, patch, antes, linha, k) {
+    const voo = _emVoo.get(id) || { n: 0, patch: {} };
+    voo.n++; Object.assign(voo.patch, patch); _emVoo.set(id, voo);
     const run = async () => {
       try {
         await col.doc(id).update(patch);
@@ -3060,7 +3070,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
           await new Promise((r) => setTimeout(r, 600 + Math.random() * 900));
           try { await col.doc(id).update(patch); tiraPend(k); if (linha) confirmaAnotacao(linha); return; } catch (e2) { e = e2; }
         }
-        tiraPend(k);
+        tiraPend(k); voo.patch = {};
         for (const g in GRUPOS) _minhas.delete(`${id}|${g}`);
         if (linha) descartaAnotacao(linha); // o banco recusou: a planilha não fica com uma marca que ele não tem
         const ficou = desfazLocal(id, antes);
@@ -3075,7 +3085,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
         render();
       }
     };
-    const next = (queues.get(id) || Promise.resolve()).then(run);
+    const next = (queues.get(id) || Promise.resolve()).then(run).finally(() => { if (!--voo.n) _emVoo.delete(id); });
     queues.set(id, next);
   }
 
@@ -3238,6 +3248,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
       if (state.deCache && snap.metadata.fromCache && !snap.size) return; // cache vazio da plataforma: fica a lista guardada
       const jaHavia = state.phase === "ready" && state.cupons.length > 0;
       state.cupons = snap.docs.map((d) => normaliza({ ...d.data(), id: d.id })).filter(Boolean);
+      sobrepoeEmVoo();
       for (const c of state.cupons) for (const g in GRUPOS) { const e = emCampo(c, g); if (e) viu(e); }
       if (!snap.metadata.fromCache) {
         clearTimeout(slowTimer); state.slow = false; state.phase = "ready";

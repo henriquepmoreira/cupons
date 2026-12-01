@@ -574,6 +574,23 @@ test("recarregar a aba (Chrome do Android descarta abas) devolve o foco ao cupom
   assert.equal(await pg.evaluate(() => document.activeElement.classList.contains("tname")), true);
 });
 
+test("recarregar depois de o cupom em foco ser usado em outro aparelho: o foco vai ao seguinte, não ao topo", async () => {
+  const pg = await abrir({ largura: 412 });
+  await pg.click("#mais-btn");
+  await espera(pg, 300);
+  const [alvo, seguinte] = await pg.$$eval("#grid .ticket", (t) => [t[52].dataset.id, t[53].dataset.id]);
+  await pg.$eval(`.ticket[data-id="${alvo}"] .tname`, (e) => { e.focus(); e.scrollIntoView({ block: "center" }); });
+  await espera(pg, 800);
+  await pg.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  // enquanto a aba estava descartada, o cupom foi usado em outro aparelho; e sem a lista guardada no aparelho
+  // (navegador sem espaço, aba anônima): com ela, o cupom aparece e some quando o banco chega (o vizinho já recebia o foco)
+  await pg.addInitScript((id) => { const d = window.__docs.find((x) => x.id === id); Object.assign(d, { usado: true, usadoEm: "2026-11-20" }); try { localStorage.removeItem("cupons-em-dobro:cache:v1"); } catch (_) {} }, alvo);
+  await pg.reload();
+  await pg.waitForSelector(".ticket");
+  await espera(pg, 1200);
+  assert.equal(await pg.evaluate(() => document.activeElement.closest(".ticket")?.dataset.id), seguinte);
+});
+
 // Teste de estresse de 19/11/2026 (décima terceira rodada): cartões atualizados no lugar
 test("o minuto passa e outro aparelho favorita: nenhum cartão recriado (o leitor não perde o lugar)", async () => {
   const pg = await abrir({ largura: 412, compacta: true, data: "2026-11-19T17:20:00" });

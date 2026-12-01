@@ -15,7 +15,8 @@ const KB = 1024;
 // 230 → 245 KB em 28/11/2026: marcar no site e a planilha de marcas (pedido do dono)
 // 245 → 260 KB em 29/11/2026: estresse da planilha (duas carteiras, duas abas no mesmo aparelho)
 // 260 → 270 KB em 30/11/2026: normalização de cada cupom ao chegar (décima rodada de estresse) e rodadas 19 a 23 do TalkBack
-const LIMITES = { "cupons.html": 270 * KB, "snapshot.json": 430 * KB, "regras.json": 125 * KB, "geo.json": 62 * KB };
+// 270 → 290 KB em 01/12/2026, autorizado pelo dono: as rodadas 13 a 17 encheram o limite (página com 269,9 KB)
+const LIMITES = { "cupons.html": 290 * KB, "snapshot.json": 430 * KB, "regras.json": 125 * KB, "geo.json": 62 * KB };
 
 // os arquivos publicados, gerados como na publicação, mas a partir de data/*.json em vez do banco
 function publicados() {
