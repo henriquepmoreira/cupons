@@ -233,3 +233,17 @@ test("reabrindo com \"Mais perto\" pelo GPS: a lista já sai na ordem guardada, 
   const depois = (await pg.$$eval("#grid .ticket", (t) => t.map((x) => x.dataset.id))).slice(0, 8);
   assert.deepEqual(depois, antes, "com as coordenadas, a ordem de verdade é a mesma");
 });
+
+test('a menos de 1 km, mas arredondando para 1000 m, a distância diz "1 km"', async () => {
+  // um cupom de uma unidade só, com a localização a 980 m dele, ao norte
+  const geo = JSON.parse(require("fs").readFileSync(require("path").join(__dirname, "..", "data", "geo.json"), "utf8"));
+  const c = require("./lib/pagina").cupons().find((d) => !d.usado && d.unidade?.endereco && !(d.outrasUnidades || []).length && geo[`${d.unidade.endereco}|${d.unidade.bairro || ""}|${d.unidade.cidade || ""}`]?.precisao === "endereco");
+  const g = geo[`${c.unidade.endereco}|${c.unidade.bairro || ""}|${c.unidade.cidade || ""}`];
+  const pg = await abrir({ localizacao: { latitude: g.lat + 0.98 / 111.195, longitude: g.lng } });
+  await pg.click("#perto-toggle");
+  await espera(pg, 600);
+  await pg.fill("#q", c.nome); await espera(pg, 300);
+  const dist = await pg.$eval(`.ticket[data-id="${c.id}"] .dist`, (e) => [e.querySelector("[aria-hidden]").textContent, e.querySelector(".sr-only").textContent]);
+  assert.match(dist[0], /^1 km · /, dist[0]);
+  assert.match(dist[1], /^A 1 quilômetros? de /, dist[1]);
+});
