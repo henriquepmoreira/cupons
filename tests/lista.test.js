@@ -623,3 +623,32 @@ test("\"Ver todos que valem agora\" com a situação Todos mostra o total do blo
   assert.equal(numero(await texto(pg, "#result-count")), bloco);
   assert.equal(await pg.$$eval("#grid .ticket.is-used", (t) => t.length), 0);
 });
+
+// banco lento que confirma mandando a lista depois de cada gravação (a lista chega entre duas gravações do mesmo cupom)
+const bancoLento = `(() => { const use0 = window.claude.use; window.claude.use = async (k) => { const r = await use0(k); if (k !== "db" || !r) return r;
+  const col0 = r.collection; r.collection = (p) => { const c = col0(p); if (String(p).startsWith("data/users/")) return c;
+    const doc0 = c.doc; c.doc = (id) => { const d = doc0(id), up = d.update; d.update = async (patch) => { await new Promise((ok) => setTimeout(ok, window.__lento || 400)); await up(patch); setTimeout(() => window.__snap(), 10); }; return d; }; return c; }; return r; }; })();`;
+
+test("toques rápidos com o banco lento: a lista que chega no meio não desfaz o último toque", async () => {
+  const pg = await abrir({ init: bancoLento });
+  const id = await pg.$eval("#grid .ticket", (t) => t.dataset.id);
+  const fav = `.ticket[data-id="${id}"] [data-act="fav"]`;
+  const antes = (await pg.$eval(fav, (b) => b.getAttribute("aria-pressed"))) === "true";
+  // três toques: a 1ª gravação confirma (e manda a lista) antes de a 2ª terminar
+  await pg.click(fav); await espera(pg, 150);
+  await pg.click(fav); await espera(pg, 330);
+  assert.equal(await pg.$eval(fav, (b) => b.getAttribute("aria-pressed")), String(antes), "depois de 2 toques, o coração está como antes (não pisca de volta)");
+  await pg.click(fav);
+  await espera(pg, 2000);
+  assert.equal(await pg.$eval(fav, (b) => b.getAttribute("aria-pressed")), String(!antes), "3 toques: invertido");
+  assert.equal(await pg.evaluate((id) => window.__docs.find((d) => d.id === id).favorito, id), !antes, "e o banco também");
+  // usar e Desfazer logo em seguida: o cupom volta e fica disponível
+  const id2 = await pg.$eval("#grid .ticket:not(.is-used)", (t) => t.dataset.id);
+  await pg.click(`.ticket[data-id="${id2}"] [data-act="use"]`);
+  await espera(pg, 150);
+  await pg.click("#toast-undo");
+  await espera(pg, 2000);
+  assert.equal(await pg.evaluate((id) => window.__docs.find((d) => d.id === id).usado, id2), false);
+  assert.ok(await pg.$(`#grid .ticket[data-id="${id2}"]:not(.is-used)`), "o cupom continua na lista dos disponíveis");
+  assert.deepEqual(pg.erros, []);
+});
