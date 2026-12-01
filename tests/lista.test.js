@@ -668,3 +668,19 @@ test("gravação a caminho quando outro aparelho muda o mesmo campo depois do to
   assert.equal(await pg.$eval(fav, (b) => b.getAttribute("aria-pressed")), String(antes), "e na tela");
   assert.deepEqual(pg.erros, []);
 });
+
+test("fila para a planilha sem conector por muito tempo: não cresce sem limite e guarda a marca mais nova de cada cupom", async () => {
+  const pg = await abrir();
+  const ids = await pg.$$eval("#grid .ticket", (t) => t.slice(0, 4).map((x) => x.dataset.id));
+  // 330 toques no ♥ de 4 cupons (sem o conector, as linhas ficam na fila guardada no navegador)
+  await pg.evaluate((ids) => { for (let i = 0; i < 330; i++) document.querySelector(`.ticket[data-id="${ids[i % 4]}"] [data-act="fav"]`).click(); }, ids);
+  await espera(pg, 300);
+  const fila = await pg.evaluate(() => JSON.parse(localStorage.getItem("cupons-em-dobro:carteira-para-planilha:v1") || "[]"));
+  assert.ok(fila.length <= 300, `${fila.length} linhas`);
+  for (const id of ids) {
+    const ult = fila.filter((l) => l.id === id).sort((a, b) => (a.em < b.em ? -1 : 1)).at(-1);
+    const tela = await pg.$eval(`.ticket[data-id="${id}"] [data-act="fav"]`, (b) => b.getAttribute("aria-pressed") === "true");
+    assert.equal(ult?.depois.favorito, tela, `a linha mais nova de ${id} é a marca atual`);
+  }
+  assert.deepEqual(pg.erros, []);
+});
