@@ -219,6 +219,34 @@ class Script(unittest.TestCase):
         roda(self.t, self.t / "v2.json", "--banco", self.banco, "--registro", self.reg)
         self.assertEqual(self.saida("writes.json"), [])
 
+    def aplica(self):
+        for w in self.saida("writes.json"):
+            f = self.banco / f"{w['doc_id']}.json"
+            f.write_text(json.dumps({**json.loads(f.read_text()), **json.loads(pathlib.Path(w["file_path"]).read_text())}))
+
+    def test_arquivos_de_dois_aparelhos_fora_de_ordem(self):
+        # vigésima terceira rodada de estresse (01/12/2026): o tablet exportou às 20:10 e o celular às 20:05; o do
+        # tablet foi aplicado primeiro. O do celular era cortado pelo sincronizadoAte (20:10) e descartado em silêncio.
+        arq = lambda exp, marcas: {"tipo": "cupons-em-dobro/marcas-do-site", "versao": 2, "exportadoEm": exp, "copiaDe": "2026-11-28", "marcas": marcas}
+        cel = arq("2026-11-28T20:05:00.000Z", [{"em": "2026-11-28T20:00:00.000Z", "id": "poa--a", "nome": "A", "antes": m(), "depois": m(favorito=True)},
+                                               {"em": "2026-11-28T20:01:00.000Z", "id": "poa--c", "nome": "C", "antes": m(), "depois": m(favorito=True)}])
+        tab = arq("2026-11-28T20:10:00.000Z", [{"em": "2026-11-28T20:02:00.000Z", "id": "poa--b", "nome": "B", "antes": m(), "depois": m(usado=True, usadoEm="2026-11-28")},
+                                               {"em": "2026-11-28T20:03:00.000Z", "id": "poa--c", "nome": "C", "antes": m(), "depois": m(usado=True, usadoEm="2026-11-28")}])
+        (self.t / "cel.json").write_text(json.dumps(cel))
+        (self.t / "tab.json").write_text(json.dumps(tab))
+        roda(self.t, self.t / "tab.json", "--banco", self.banco, "--registrar", "--registro", self.reg)
+        self.aplica()
+        r = roda(self.t, self.t / "cel.json", "--banco", self.banco, "--registrar", "--registro", self.reg)
+        writes = {w["doc_id"]: json.loads(pathlib.Path(w["file_path"]).read_text()) for w in self.saida("writes.json")}
+        self.assertEqual(writes, {"poa--a": {"favorito": True, "emF": "2026-11-28T20:00:00.000Z"}, "poa--c": {"favorito": True, "emF": "2026-11-28T20:01:00.000Z"}}, r.stdout)
+        self.aplica()
+        self.assertEqual(json.loads(self.reg.read_text())["sincronizadoAte"], "2026-11-28T20:10:00.000Z", "o registro não volta")
+        # a carteira desfavoritou o a às 20:30; o arquivo do celular reenviado não desfaz isso
+        f = self.banco / "poa--a.json"
+        f.write_text(json.dumps({**json.loads(f.read_text()), "favorito": False, "emF": "2026-11-28T20:30:00.000Z"}))
+        roda(self.t, self.t / "cel.json", "--banco", self.banco, "--registro", self.reg)
+        self.assertEqual(self.saida("writes.json"), [])
+
     def test_recusa_arquivo_errado(self):
         (self.t / "x.json").write_text("{}")
         r = subprocess.run([sys.executable, str(SCRIPT), str(self.t / "x.json"), "--banco", str(self.banco)], capture_output=True, text=True)
