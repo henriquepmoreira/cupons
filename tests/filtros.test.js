@@ -355,4 +355,10 @@ test('"Moinhos Open Mall" (Canoas) não conta como Viva Open Mall (Porto Alegre)
   const ids = await pg.$$eval("#grid .ticket", (t) => t.map((x) => x.dataset.id));
   assert.ok(ids.includes("poa-em-dobro--mercado-brasco"), "o do Viva Open Mall está");
   assert.ok(!ids.includes("canoas-em-dobro--camarao-express"), "o do Moinhos Open Mall, em Canoas, não");
+  // o Moinhos Open Mall (Av. Açucena, 1000, Canoas) tem chip próprio
+  await pg.click('#f-shopping button[data-shopping="Viva Open Mall"]');
+  await pg.click('#f-shopping button[data-shopping="Moinhos Open Mall"]');
+  await espera(pg, 200);
+  const moinhos = await pg.$$eval("#grid .ticket", (t) => t.map((x) => x.dataset.id));
+  for (const id of ["canoas-em-dobro--camarao-express", "canoas-em-dobro--varanda-verde", "tour-grande-poa--camarao-express"]) assert.ok(moinhos.includes(id), id);
 });
