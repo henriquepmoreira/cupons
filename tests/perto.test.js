@@ -247,3 +247,48 @@ test('a menos de 1 km, mas arredondando para 1000 m, a distância diz "1 km"', a
   assert.match(dist[0], /^1 km · /, dist[0]);
   assert.match(dist[1], /^A 1 quilômetros? de /, dist[1]);
 });
+
+// Vigésima segunda rodada de estresse (01/12/2026): ponto de partida que deixa de existir com a página aberta
+test("lugar escolhido apagado em outro aparelho: sai o ponto, \"Mais perto\" volta à ordem padrão, também ao recarregar", async () => {
+  const pg = await abrir({ data: "2026-11-17T12:30:00", lugares: { lugares: [...LUGARES.lugares, { id: "trab", nome: "Trabalho", lat: -30.02, lng: -51.18 }] } });
+  await aba(pg, "onde");
+  await pg.waitForTimeout(300);
+  await pg.selectOption("#perto-bairro", "lugar:casa");
+  await espera(pg, 200);
+  assert.match(await texto(pg, "#result-count"), /mais longe de Casa$/);
+  await pg.evaluate(() => { window.__lugares.lugares = window.__lugares.lugares.filter((l) => l.id !== "casa"); window.__lugaresSnap(); });
+  await espera(pg, 300);
+  const estado = () => pg.evaluate(() => ({ sort: document.getElementById("sort").value, sel: document.getElementById("perto-bairro").value, prefs: JSON.parse(localStorage.getItem("cupons-em-dobro:prefs:v1")) }));
+  let e = await estado();
+  assert.equal(e.sort, "app", "ordem padrão (antes ficava \"Mais perto\" sem ponto)");
+  assert.equal(e.sel, "");
+  assert.ok(!e.prefs.pertoBairro && e.prefs.sort === "app", "preferência gravada sem o lugar");
+  assert.doesNotMatch(await texto(pg, "#result-count"), /mais perto/);
+  await pg.reload();
+  await pg.waitForSelector(".ticket");
+  await pg.waitForTimeout(600);
+  assert.equal((await estado()).sort, "app");
+  assert.deepEqual(pg.erros, []);
+});
+
+test("bairro escolhido que fica sem cupom: sai o ponto (o seletor ficava em branco com a lista ainda pelo bairro)", async () => {
+  const pg = await abrir();
+  await aba(pg, "onde");
+  const valor = await pg.$$eval("#perto-bairro option", (os) => os.find((o) => o.textContent === "Moinhos de Vento").value);
+  await pg.selectOption("#perto-bairro", valor);
+  await espera(pg);
+  await pg.click('#f-raio [data-raio="2"]');
+  await espera(pg);
+  assert.match(await texto(pg, "#result-count"), /Moinhos de Vento/);
+  await pg.evaluate((k) => {
+    const de = (u) => u && `${u.cidade}|${u.bairro}` === k;
+    window.__docs = window.__docs.filter((c) => !de(c.unidade) && !(c.outrasUnidades || []).some(de));
+    window.__snap();
+  }, valor);
+  await espera(pg, 300);
+  assert.equal(await pg.$eval("#perto-bairro", (s) => s.value), "");
+  assert.equal(await pg.$eval("#sort", (s) => s.value), "app");
+  assert.doesNotMatch(await texto(pg, "#result-count"), /Moinhos de Vento/);
+  assert.match(await texto(pg, "#perto-nota"), /^Use sua localização/);
+  assert.deepEqual(pg.erros, []);
+});

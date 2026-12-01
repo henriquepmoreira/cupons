@@ -45,7 +45,10 @@ const bancoFalso = `
         const atual = () => (id === "lugares" ? window.__lugares : window.__userDocs?.[id]) || null;
         return {
           onSnapshot: (cb) => {
-            setTimeout(() => cb({ id, exists: !!atual(), data: () => atual(), metadata: { fromCache: false, hasPendingWrites: false } }), 10);
+            const manda = () => cb({ id, exists: !!atual(), data: () => atual(), metadata: { fromCache: false, hasPendingWrites: false } });
+            // window.__lugaresSnap(): os lugares mudaram em outro aparelho (o teste troca window.__lugares antes)
+            if (id === "lugares") window.__lugaresSnap = manda;
+            setTimeout(manda, 10);
             return () => {};
           },
           update: async (patch) => { (window.__escritasUser ||= []).push({ id, patch }); if (window.__userDocs?.[id]) Object.assign(window.__userDocs[id], patch); },
