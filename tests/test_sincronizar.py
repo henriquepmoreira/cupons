@@ -79,6 +79,40 @@ class Sincronizar(unittest.TestCase):
         self.assertIn('    { "slug": ', (self.dados / "tour-grande-poa.json").read_text(), "formato de um cupom por linha")
         self.assertIn("Marcas diferentes (banco -> arquivo): 0", self.roda())
 
+    def test_campo_que_sai_do_arquivo_sai_do_banco(self):
+        # vigésima quarta rodada de estresse (01/12/2026): um campo tirado do arquivo ficava no banco ("não é apagado"),
+        # e um dia tirado de horarios ficaria no banco se o update juntar objetos por dentro (dia que falta = não vale)
+        arq = self.dados / "tour-grande-poa.json"
+        d = json.loads(arq.read_text())
+        c = next(x for x in d["cupons"] if x.get("regras") and len(x.get("horarios", {})) >= 2)
+        del c["regras"]
+        dia = sorted(c["horarios"])[0]
+        horarios = {k: v for k, v in c["horarios"].items() if k != dia}
+        c["horarios"] = horarios
+        arq.write_text(json.dumps(d, ensure_ascii=False))
+        out = self.roda()
+        self.assertIn("campo 'regras' saiu do arquivo", out)
+        id_ = f"tour-grande-poa--{c['slug']}"
+        patch = json.loads((self.tmp / "saida" / f"{id_}.json").read_text())
+        self.assertEqual(patch["regras"], {"__delete__": True})
+        self.assertEqual(patch["horarios"], {**horarios, dia: {"__delete__": True}}, "o objeto inteiro, com o dia que saiu apagado")
+
+        def junta(alvo, p):  # update que junta objetos por dentro (o caso mais exigente)
+            for k, v in p.items():
+                if isinstance(v, dict) and v.get("__delete__") is True:
+                    alvo.pop(k, None)
+                elif isinstance(v, dict) and isinstance(alvo.get(k), dict):
+                    junta(alvo[k], v)
+                else:
+                    alvo[k] = v
+        f = self.banco / f"{id_}.json"
+        doc = json.loads(f.read_text())
+        junta(doc, patch)
+        f.write_text(json.dumps(doc, ensure_ascii=False))
+        self.assertNotIn("regras", doc)
+        self.assertEqual(doc["horarios"], horarios)
+        self.assertIn("Banco e arquivos iguais", self.roda())
+
     def test_cupom_novo_e_cupom_so_no_banco(self):
         (self.banco / "poa-em-dobro--fantasma.json").write_text("{}")
         (self.banco / "poa-em-dobro--spoleto.json").unlink()
