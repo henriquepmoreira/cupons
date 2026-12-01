@@ -3055,14 +3055,28 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
   }
   // Gravações a caminho valem por cima da lista que o banco manda nesse meio-tempo: com dois toques rápidos, a lista
   // da 1ª gravação chegava antes da 2ª terminar, o coração voltava atrás e o 3º toque invertia o valor errado
-  const _emVoo = new Map(); // id -> { n, patch }
-  const sobrepoeEmVoo = () => { if (!_emVoo.size) return; const por = new Map(state.cupons.map((c) => [c.id, c])); for (const [id, v] of _emVoo) { const c = por.get(id); if (c) Object.assign(c, v.patch); } };
+  // _servido: o que o banco mostrou por último desses cupons (antes de sobrepor), para a fila não mandar um campo que outro
+  // aparelho já mudou depois do toque (a gravação na fila chegava depois e passava por cima da mais nova)
+  const _emVoo = new Map(), _servido = new Map(); // id -> { n, patch } / id -> campos de marca e emF/emU do banco
+  const sobrepoeEmVoo = () => { if (!_emVoo.size) return; const por = new Map(state.cupons.map((c) => [c.id, c])); for (const [id, v] of _emVoo) { const c = por.get(id); if (c) { _servido.set(id, { ...marcaDe(c), emF: emCampo(c, "F"), emU: emCampo(c, "U") }); Object.assign(c, v.patch); } } };
   function envia(id, patch, antes, linha, k) {
     const voo = _emVoo.get(id) || { n: 0, patch: {} };
     voo.n++; Object.assign(voo.patch, patch); _emVoo.set(id, voo);
     const run = async () => {
+      // na vez desta gravação: campo que o banco já mostra com hora mais nova (outro aparelho) não vai, e a tela fica com ele
+      // e a que já tinha saído quando a mais nova apareceu: depois de ela chegar, a mais nova é devolvida ao banco
+      const perdidos = () => { const sv = _servido.get(id); return sv ? Object.keys(GRUPOS).filter((g) => patch["em" + g] && sv["em" + g] > patch["em" + g]).map((g) => { const v = { ["em" + g]: sv["em" + g] }; for (const x of GRUPOS[g]) v[x] = sv[x]; return [g, v]; }) : []; };
+      const ficaComoLa = (ps) => { const c = state.cupons.find((x) => x.id === id); for (const [, v] of ps) { Object.assign(voo.patch, v); if (c) Object.assign(c, v); } renderDeFora(); if (c) falaAviso(`${c.nome}: mudado em outro aparelho depois do seu toque; ficou como lá.`); };
+      const antesDeIr = perdidos();
+      if (antesDeIr.length) {
+        patch = { ...patch }; for (const [g] of antesDeIr) for (const x of [...GRUPOS[g], "em" + g]) delete patch[x];
+        ficaComoLa(antesDeIr);
+        if (!Object.keys(patch).length) { tiraPend(k); return; }
+      }
       try {
         await col.doc(id).update(patch);
+        const depois = perdidos();
+        if (depois.length) { await col.doc(id).update(Object.assign({}, ...depois.map(([, v]) => v))); ficaComoLa(depois); }
         tiraPend(k);
         if (linha) confirmaAnotacao(linha); // o banco aceitou: a linha pode ir para a planilha
       } catch (e) {
@@ -3085,7 +3099,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
         render();
       }
     };
-    const next = (queues.get(id) || Promise.resolve()).then(run).finally(() => { if (!--voo.n) _emVoo.delete(id); });
+    const next = (queues.get(id) || Promise.resolve()).then(run).finally(() => { if (!--voo.n) { _emVoo.delete(id); _servido.delete(id); } });
     queues.set(id, next);
   }
 

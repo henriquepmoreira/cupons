@@ -652,3 +652,19 @@ test("toques rápidos com o banco lento: a lista que chega no meio não desfaz o
   assert.ok(await pg.$(`#grid .ticket[data-id="${id2}"]:not(.is-used)`), "o cupom continua na lista dos disponíveis");
   assert.deepEqual(pg.erros, []);
 });
+
+test("gravação a caminho quando outro aparelho muda o mesmo campo depois do toque: fica a mudança mais nova", async () => {
+  // banco lento (600 ms); a lista nova chega com a mudança do outro aparelho enquanto a deste ainda está a caminho
+  const pg = await abrir({ init: bancoLento + "window.__lento = 600;" });
+  const id = await pg.$eval("#grid .ticket", (t) => t.dataset.id);
+  const fav = `.ticket[data-id="${id}"] [data-act="fav"]`;
+  const antes = (await pg.$eval(fav, (b) => b.getAttribute("aria-pressed"))) === "true";
+  await pg.click(fav); // este aparelho: !antes
+  await espera(pg, 200);
+  // outro aparelho (uma carteira já fechada, que não reafirma), depois do toque: volta ao valor de antes, com a hora dele
+  await pg.evaluate(({ id, v }) => { const d = window.__docs.find((x) => x.id === id); Object.assign(d, { favorito: v, emF: new Date(Date.now() + 5).toISOString() }); window.__snap(); }, { id, v: antes });
+  await espera(pg, 4000);
+  assert.equal(await pg.evaluate((id) => window.__docs.find((d) => d.id === id).favorito, id), antes, "no banco, a mudança mais nova (do outro aparelho)");
+  assert.equal(await pg.$eval(fav, (b) => b.getAttribute("aria-pressed")), String(antes), "e na tela");
+  assert.deepEqual(pg.erros, []);
+});
