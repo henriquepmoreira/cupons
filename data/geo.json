@@ -194,14 +194,9 @@
 "lng": -51.155451,
 "precisao": "endereco"
 },
-"Avenida Açucena, Nº 1000, Park Shopping Canoas|Estância Velha|Canoas": {
+"Avenida Açucena, Nº 1000, Moinhos Open Mall|Estância Velha|Canoas": {
 "lat": -29.919004,
 "lng": -51.155451,
-"precisao": "endereco"
-},
-"Avenida Açucena, Nº 1140, Loja 2|Estância Velha|Canoas": {
-"lat": -29.917455,
-"lng": -51.155161,
 "precisao": "endereco"
 },
 "Avenida Açucena, Nº 1575|Estância Velha|Canoas": {
@@ -364,7 +359,7 @@
 "lng": -51.214839,
 "precisao": "rua"
 },
-"Avenida Cristóvão Colombo, Nº 545|Floresta|Porto Alegre": {
+"Avenida Cristóvão Colombo, Nº 545|Independência|Porto Alegre": {
 "lat": -30.026217,
 "lng": -51.212344,
 "precisao": "endereco"
@@ -533,11 +528,6 @@
 "lat": -29.917862,
 "lng": -51.161712,
 "precisao": "rua"
-},
-"Avenida Doutor Sezefredo Azambuja Vieira, Nº 689|Marechal Rondon|Canoas": {
-"lat": -29.922326,
-"lng": -51.163007,
-"precisao": "bairro"
 },
 "Avenida Doutor Sezefredo Azambuja Vieira, Nº 851|Marechal Rondon|Canoas": {
 "lat": -29.918354,
@@ -1249,7 +1239,7 @@
 "lng": -51.181254,
 "precisao": "rua"
 },
-"Avenida Wenceslau Escobar Nº 1823|Cristal|Porto Alegre": {
+"Avenida Wenceslau Escobar Nº 1823|Tristeza|Porto Alegre": {
 "lat": -30.104828,
 "lng": -51.254413,
 "precisao": "endereco"
@@ -1259,15 +1249,15 @@
 "lng": -51.255018,
 "precisao": "rua"
 },
-"Avenida Wenceslau Escobar, Nº 1823, Shopping Paseo|Cristal|Porto Alegre": {
+"Avenida Wenceslau Escobar, Nº 1823 (Paseo)|Tristeza|Porto Alegre": {
 "lat": -30.104828,
 "lng": -51.254413,
 "precisao": "endereco"
 },
-"Avenida Wenceslau Escobar, Nº 1893 (Paseo)|Tristeza|Porto Alegre": {
-"lat": -30.111343,
-"lng": -51.255018,
-"precisao": "rua"
+"Avenida Wenceslau Escobar, Nº 1823, Shopping Paseo|Tristeza|Porto Alegre": {
+"lat": -30.104828,
+"lng": -51.254413,
+"precisao": "endereco"
 },
 "Avenida Wenceslau Escobar, Nº 2163|Cristal|Porto Alegre": {
 "lat": -30.098709,
@@ -1289,7 +1279,7 @@
 "lng": -51.227298,
 "precisao": "rua"
 },
-"Avenida das Nações Unidas Nº 2001, Loja 2054|Centro|Novo Hamburgo": {
+"Avenida das Nações Unidas Nº 2001, Loja 2054|Rio Branco|Novo Hamburgo": {
 "lat": -29.686387,
 "lng": -51.133767,
 "precisao": "endereco"
@@ -2540,11 +2530,6 @@
 "precisao": "endereco"
 },
 "Rua Primeiro de Março Nº 874|Centro|São Leopoldo": {
-"lat": -29.768524,
-"lng": -51.146107,
-"precisao": "rua"
-},
-"Rua Primeiro de Março Nº 912 A, Próximo ao shopping Bourbon|Centro|São Leopoldo": {
 "lat": -29.768524,
 "lng": -51.146107,
 "precisao": "rua"
