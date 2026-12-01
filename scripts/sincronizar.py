@@ -19,7 +19,8 @@ Uso:
      (até 50 por vez). Nunca use "set" num cupom que já existe.
 
 Cupons que existem só nos arquivos são novos: crie com scripts/gerar-seed.py. Cupons que
-existem só no banco são listados para conferência (não são apagados).
+existem só no banco são listados para conferência (não são apagados). Campo que saiu de um cupom
+do arquivo vira {"__delete__": true} no patch (o update do ArtifactData apaga o campo).
 """
 import argparse
 import datetime
@@ -80,6 +81,22 @@ def igual(campo, a, b):
     return a == b
 
 
+APAGA = {"__delete__": True}
+
+
+def valor_patch(novo, velho):
+    """Valor de um campo no patch. Objeto (horarios, unidade): vai inteiro, com {"__delete__": true} nas chaves que
+    saíram do arquivo. Assim vale com o update trocando o objeto inteiro ou juntando por dentro (com a junção, um dia
+    tirado de horarios ficaria no banco, e dia que falta quer dizer que o cupom não vale nesse dia)."""
+    if not (isinstance(novo, dict) and isinstance(velho, dict)):
+        return novo
+    out = {k: valor_patch(v, velho.get(k)) for k, v in novo.items()}
+    for k in velho:
+        if k not in novo:
+            out[k] = dict(APAGA)
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("banco", help="pasta com <id>.json exportados do banco")
@@ -122,11 +139,14 @@ def main():
                 if k in IGNORAR or k in MARCAS:
                     continue
                 if k not in c:
-                    if k not in ("pendente",):  # campos que o seed cria e o arquivo omite
-                        print(f"  aviso: {id_}: campo '{k}' só no banco (não é apagado)")
+                    # campo que saiu do arquivo sai do banco (antes só avisava, e a página continuava mostrando);
+                    # pendente: o seed cria e o arquivo omite
+                    if k != "pendente" and b.get(k) is not None:
+                        print(f"  {id_}: campo '{k}' saiu do arquivo: apagado no banco")
+                        patch[k] = dict(APAGA)
                     continue
                 if not igual(k, c.get(k), b.get(k)):
-                    patch[k] = c[k]
+                    patch[k] = valor_patch(c[k], b.get(k))
             if patch:
                 patches[id_] = patch
 
