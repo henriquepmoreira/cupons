@@ -752,3 +752,50 @@ test("\"Valendo agora\" perto de você: o item que ganha ou perde o ♥ muda no 
     assert.deepEqual(await estado(), { mesmo: true, foco: true, fav }, "mesmo botão, com o foco, e o ♥ certo");
   }
 });
+
+// Vigésima primeira rodada de estresse (01/12/2026): o mapa do site fechado no meio do carregamento
+const ouveFalas = (pg) => pg.evaluate(() => {
+  window.__falas = [];
+  const el = document.getElementById("sr-aviso");
+  new MutationObserver(() => { const t = el.textContent.trim(); if (t) window.__falas.push(t); }).observe(el, { childList: true, characterData: true, subtree: true });
+});
+
+test("mapa fechado antes de o Leaflet chegar: nada do mapa é falado depois, e aberto de novo mostra os pontos sem erro", async () => {
+  const fsx = require("fs"), pathx = require("path");
+  const pg = await abrir({ site: true, largura: 412, antes: async (p) => {
+    await p.route("https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/**", async (r) => {
+      await new Promise((ok) => setTimeout(ok, 700));
+      const arq = r.request().url().endsWith(".css") ? "leaflet.css" : "leaflet.js";
+      return r.fulfill({ contentType: arq.endsWith(".css") ? "text/css" : "application/javascript", body: fsx.readFileSync(pathx.join(__dirname, "node_modules", "leaflet", "dist", arq), "utf8") });
+    });
+  } });
+  await ouveFalas(pg);
+  await pg.click("#mapa-abrir");
+  await espera(pg, 100);
+  await pg.click("#mapa-fechar");
+  await espera(pg, 1500);
+  assert.deepEqual((await pg.evaluate(() => window.__falas)).filter((t) => /mapa/.test(t)), [], "o leitor não ouve \"N cupons no mapa\" com o mapa fechado");
+  await pg.click("#mapa-abrir");
+  await pg.waitForSelector("#mapa-area path.leaflet-interactive", { timeout: 5000 });
+  await espera(pg, 200);
+  assert.ok(await pg.$$eval("#mapa-area path.leaflet-interactive", (p) => p.length) > 100, "os pontos aparecem (o mapa sem centro falhava)");
+  assert.deepEqual(pg.erros, []);
+});
+
+test("\"Minha localização\" e o mapa fechado antes de o GPS responder: nada falado, ponto de partida igual", async () => {
+  const pg = await abrir({ site: true, largura: 412, localizacao: { latitude: -30.0333, longitude: -51.2303 }, init: () => {
+    const g = navigator.geolocation, orig = g.getCurrentPosition.bind(g);
+    g.getCurrentPosition = (ok, falha, o) => setTimeout(() => orig(ok, falha, o), 500);
+  } });
+  await pg.click("#mapa-abrir");
+  await pg.waitForSelector("#mapa-area path.leaflet-interactive", { timeout: 5000 });
+  const antes = await pg.evaluate(() => localStorage.getItem("cupons-em-dobro:prefs:v1"));
+  await ouveFalas(pg);
+  await pg.click("#mapa-local");
+  await espera(pg, 50);
+  await pg.click("#mapa-fechar");
+  await espera(pg, 1200);
+  assert.deepEqual((await pg.evaluate(() => window.__falas)).filter((t) => /centralizado/.test(t)), []);
+  assert.equal(await pg.evaluate(() => localStorage.getItem("cupons-em-dobro:prefs:v1")), antes, "a lista não ganha um ponto de partida calada");
+  assert.deepEqual(pg.erros, []);
+});

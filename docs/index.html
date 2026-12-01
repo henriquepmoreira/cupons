@@ -2821,17 +2821,25 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
   }
   // aviso do mapa: fala só nas ações do mapa; acompanhando a lista muda em silêncio (o total já é anunciado)
   const infoMapa = (txt, falar = true) => { htmlDe($("mapa-info")).textContent = txt; if (falar) falaAviso(txt); };
+  // _mapaVez: cada abertura; o que chega (Leaflet, geo.json, GPS) depois de o mapa fechar ou abrir de novo é ignorado
+  // (antes, o leitor ouvia "N cupons no mapa" ou "Mapa centralizado…" com o mapa já fechado)
+  let _mapaVez = 0;
+  const mapaAinda = (vez) => mapaAberto && vez === _mapaVez;
   async function abreMapa() {
+    const vez = ++_mapaVez;
     mapaAberto = true; _mapaSig = null;
     infoMapa("Carregando o mapa…", false); // o foco vai para ele
     focoPendente = ["#mapa-info"];
     render();
     try { await Promise.all([carregaLeaflet(), garanteGeo()]); }
-    catch (_) { infoMapa("O mapa precisa de internet. A lista abaixo continua com todos os cupons."); return; }
+    catch (_) { if (mapaAinda(vez)) infoMapa("O mapa precisa de internet. A lista abaixo continua com todos os cupons."); return; }
+    if (!mapaAinda(vez)) return;
     if (!state.geo) { infoMapa("As coordenadas não carregaram. A lista abaixo continua com todos os cupons."); return; }
     desenhaMapa(true);
   }
-  function fechaMapa() { paraDeSeguir(); mapaAberto = false; render(); $("mapa-abrir").focus(); }
+  // fala do mapa ainda na espera (120 ms) não sai depois de ele fechar
+  const calaMapa = () => { if (/mapa|localiza/i.test(_avisoEspera || "")) { clearTimeout(avisoTimer); _avisoEspera = null; } };
+  function fechaMapa() { paraDeSeguir(); mapaAberto = false; calaMapa(); render(); $("mapa-abrir").focus(); }
   // "Você" no mapa: um marcador só, movido a cada leitura do GPS (sem redesenhar os cupons)
   let _voce = null, _seguindo = null;
   function marcaVoce(lat, lng) {
@@ -2852,8 +2860,9 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
   function minhaLocalizacao() {
     if (!navigator.geolocation) { infoMapa("Este navegador não informa a localização."); return; }
     infoMapa("Buscando sua localização…");
-    navigator.geolocation.getCurrentPosition((pos) => { _mapaSig = null; novaPosicao(pos, true); desenhaMapa(false); falaAviso("Mapa centralizado na sua localização."); },
-      () => { infoMapa(SEM_GPS); }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 });
+    const vez = _mapaVez;
+    navigator.geolocation.getCurrentPosition((pos) => { if (!mapaAinda(vez)) return; _mapaSig = null; novaPosicao(pos, true); desenhaMapa(false); falaAviso("Mapa centralizado na sua localização."); },
+      () => { if (mapaAinda(vez)) infoMapa(SEM_GPS); }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 });
   }
   function paraDeSeguir() {
     if (_seguindo !== null) navigator.geolocation.clearWatch(_seguindo);
@@ -2875,6 +2884,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     if (sig === _mapaSig && !enquadrar) return;
     _mapaSig = sig;
     if (!_mapa) {
+      enquadrar = true; // mapa novo sem centro: o Leaflet falha ao pôr os pontos (fechado antes de carregar e aberto de novo)
       _mapa = L.map("mapa-area", { zoomControl: false, attributionControl: true });
       L.control.zoom({ zoomInTitle: "Aproximar", zoomOutTitle: "Afastar" }).addTo(_mapa);
       for (const a of $("mapa-area").querySelectorAll(".leaflet-control-zoom a")) a.removeAttribute("title");
@@ -2943,11 +2953,11 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
 
   /* ---------- toast ---------- */
   let toastTimer = null, toastUndo = null;
-  let avisoTimer = null;
+  let avisoTimer = null, _avisoEspera = null;
   // limpa e escreve depois: a mesma mensagem repetida também é anunciada
   function falaAviso(msg) {
-    const sr = $("sr-aviso"); sr.textContent = ""; clearTimeout(avisoTimer);
-    avisoTimer = setTimeout(() => { sr.textContent = msg; avisoTimer = setTimeout(() => { sr.textContent = ""; }, 4000); }, 120);
+    const sr = $("sr-aviso"); sr.textContent = ""; clearTimeout(avisoTimer); _avisoEspera = msg;
+    avisoTimer = setTimeout(() => { _avisoEspera = null; sr.textContent = msg; avisoTimer = setTimeout(() => { sr.textContent = ""; }, 4000); }, 120);
   }
   function toast(msg, undo) {
     avisoEm = performance.now();
@@ -3912,7 +3922,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     const b = e.target.closest("[data-mapa-ver]"); if (!b) return;
     // como no "Valendo agora": mostra só esse cupom (e o mesmo lugar nos outros programas)
     paraDeSeguir();
-    mapaAberto = false;
+    mapaAberto = false; calaMapa();
     state.grupo = b.dataset.mapaVer; grupoDe = "#mapa-abrir";
     focoPendente = [`.ticket[data-id="${CSS.escape(state.grupo)}"] .tname`, "#result-count"];
     render();
