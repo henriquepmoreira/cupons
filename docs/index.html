@@ -1370,11 +1370,14 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
   // estado do cupom hoje, pela hora atual: { tipo: "agora", fim } | { tipo: "depois", ini, fim } | { tipo: "encerrado" }
   function etiquetaHoje(c, h) {
     const d = new Date(), agora = d.getHours() * 60 + d.getMinutes();
+    // até a faixa que termina mais tarde (várias unidades); fim em minutos de hoje (a de ontem: 01:15 = 75)
+    let fim = -1;
     const ontem = valeEm(c, addDays(today(), -1)); // faixa de ontem que passou da meia-noite e ainda vale
-    if (ontem?.ok) for (const [, y] of faixasMin(ontem.h)) if (y > 1440 && agora <= y - 1440) return { tipo: "agora", fim: y };
+    // como valeAgora: o minuto final ainda vale ("até 00:00" vale à 00:00; "até 15:00" vale às 15:00)
+    if (ontem?.ok) for (const [, y] of faixasMin(ontem.h)) if (y >= 1440 && agora <= y - 1440) fim = Math.max(fim, y - 1440);
     const fs = faixasMin(h);
-    // como valeAgora: o minuto final ainda vale ("até 15:00" vale às 15:00)
-    for (const [x, y] of fs) if (agora >= x && agora <= y) return { tipo: "agora", fim: y };
+    for (const [x, y] of fs) if (agora >= x && agora <= y) fim = Math.max(fim, y);
+    if (fim >= 0) return { tipo: "agora", fim };
     const prox = fs.filter(([x]) => x > agora).sort((a, b) => a[0] - b[0])[0];
     return prox ? { tipo: "depois", ini: prox[0], fim: prox[1] } : { tipo: "encerrado" };
   }
@@ -1614,8 +1617,14 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     const uns = unidadesDe(c), outras = c.outrasUnidades || [];
     const comHorario = uns.filter((x) => x.horarios && Object.keys(x.horarios).length > 0);
     const alvo = state.data || today(); // data das etiquetas e do destaque na tabela de horários
-    if (planoVencido(c, today())) {
-      tags.unshift(`<span class="tag off">${duplo(`Plano vencido em ${fmtDate(prog.validade)}`, `Plano vencido em ${falaData(prog.validade)}`)}</span>`);
+    const vencidoTag = `<span class="tag off">${duplo(`Plano vencido em ${fmtDate(prog.validade)}`, `Plano vencido em ${falaData(prog.validade)}`)}</span>`;
+    // faixa de ontem que passa da meia-noite e ainda vale (também a do último dia do plano), como no "Vale agora"
+    const deOntem = temHorario(c) && !c.usado && alvo === today() && !valeEm(c, alvo)?.ok ? etiquetaHoje(c, "") : null;
+    if (deOntem?.tipo === "agora") {
+      const ult = planoVencido(c, today()) ? ", o último dia do plano" : "";
+      tags.unshift(`<span class="tag hoje">${duplo(`Agora · até ${hhmm(deOntem.fim)}`, `Vale agora, até as ${hhmm(deOntem.fim)}, pela faixa de ontem${ult}.`)}</span>`, ...(ult ? [vencidoTag] : []));
+    } else if (planoVencido(c, today())) {
+      tags.unshift(vencidoTag);
     } else if (temHorario(c) && !c.usado) {
       const v = valeEm(c, alvo), dk = diaKey(alvo), rot = rotuloDia(alvo), fala = falaDia(alvo);
       if (!v.ok) {
@@ -1729,18 +1738,19 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
   // qual usar primeiro, entre os disponíveis da mesma unidade: o do plano que vence antes (diferença de 7 dias ou mais)
   function sugestaoUso(c, outros) {
     if (c.usado) return null;
-    const cands = [c, ...outros.filter((x) => !x.usado && mesmaUnidade(c, x))];
-    if (cands.length < 2) return null;
+    const outs = outros.filter((x) => !x.usado && mesmaUnidade(c, x));
+    if (!outs.length) return null;
     const venc = (x) => PROG[x.programa]?.validade || "9999-12-31";
-    cands.sort((a, b) => venc(a).localeCompare(venc(b)));
-    const [prim, seg] = cands;
-    const dif = venc(prim) === "9999-12-31" || venc(seg) === "9999-12-31" ? 0 : diasEntre(venc(prim), venc(seg));
-    const ofertasDif = cands.some((x) => !mesmaOferta(x, c));
+    // o outro que vence primeiro, comparado com este (antes, com o segundo da fila: dois do Tour davam "quase juntos")
+    const prim = outs.slice().sort((a, b) => venc(a).localeCompare(venc(b)))[0];
+    const [a, b] = venc(c) <= venc(prim) ? [c, prim] : [prim, c];
+    const dif = venc(a) === "9999-12-31" || venc(b) === "9999-12-31" ? 0 : diasEntre(venc(a), venc(b));
+    const ofertasDif = outs.some((x) => !mesmaOferta(x, c));
     if (dif < 7) return ofertasDif ? { vis: "Os planos vencem quase juntos: escolha pela oferta.", fala: "Os planos vencem quase juntos: escolha pela oferta." } : null;
-    const quando = `vence em ${fmtDate(venc(prim))}, ${dif} dias antes`, quandoF = `vence em ${falaData(venc(prim))}, ${dif} dias antes`;
+    const quando = `vence em ${fmtDate(venc(a))}, ${dif} dias antes`, quandoF = `vence em ${falaData(venc(a))}, ${dif} dias antes`;
     const extra = ofertasDif ? " As ofertas são diferentes." : "";
-    if (prim === c) {
-      const t = (q) => `Use este primeiro: o ${PROG[c.programa].nome} ${q} do ${PROG[seg.programa].nome}.${extra}`;
+    if (a === c) {
+      const t = (q) => `Use este primeiro: o ${PROG[c.programa].nome} ${q} do ${PROG[prim.programa].nome}.${extra}`;
       return { vis: t(quando), fala: t(quandoF) };
     }
     const t = (q) => `Use primeiro o do ${PROG[prim.programa].nome}: ${q} deste.${extra}`;
@@ -1809,11 +1819,13 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
       const dot = `<span class="pdot ${p.cls}" aria-hidden="true"></span>`;
       if (dias < 0) { linhas.push(`<p>${dot}<b>${esc(p.nome)}</b> venceu em ${dataHtml(p.validade)}.</p>`); continue; }
       const porDia = n / (dias + 1); // o último dia também conta
-      porSemana += porDia * 7;
+      // com menos de uma semana, a semana tem só o que sobra
+      const semana = dias + 1 >= 7 ? porDia * 7 : n;
+      porSemana += semana;
       if (!proximo || dias < proximo.dias) proximo = { p, dias };
       const faltam = dias === 0 ? "hoje é o último dia" : dias === 1 ? "falta 1 dia" : `faltam ${dias} dias`;
       const ritmo = n === 0 ? "nenhum cupom disponível"
-        : `${pl(n, "cupom disponível", "cupons disponíveis")}, cerca de ${nf(porDia)} por dia (${nf(porDia * 7)} por semana)`;
+        : `${pl(n, "cupom disponível", "cupons disponíveis")}, cerca de ${nf(porDia)} por dia${dias + 1 >= 7 ? ` (${nf(semana)} por semana)` : ""}`;
       linhas.push(`<p>${dot}<b>${esc(p.nome)}</b> vale até ${dataHtml(p.validade)}${SEP}${faltam}${SEP}${ritmo}</p>`);
     }
     if (semValidade.length) linhas.push(`<p>Validade ainda não cadastrada: ${esc(listaE(semValidade))}.</p>`);
@@ -1830,7 +1842,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
       if (!resumo.some((r) => r.fer)) resumo.push({ fer: true, txt: i === 0 ? `hoje é ${f ? "feriado" : "data comemorativa"}` : `${f ? "feriado" : dc} ${i === 1 ? "amanhã" : `${DIAS_NOME[diaKey(iso)].toLowerCase()} (${ddmm(iso)})`}` });
     }
     if (proximo) resumo.unshift({ txt: proximo.dias === 0 ? `${proximo.p.curto} vence hoje` : `${proximo.p.curto} vence em ${proximo.dias} ${proximo.dias === 1 ? "dia" : "dias"}` });
-    if (porSemana > 0) resumo.splice(proximo ? 1 : 0, 0, { txt: `cerca de ${Math.round(porSemana)} cupons por semana` });
+    if (porSemana > 0) resumo.splice(proximo ? 1 : 0, 0, { txt: `cerca de ${NUM0.format(Math.round(porSemana))} cupons por semana` });
     const sumario = resumo.length
       ? resumo.map((r) => (r.fer ? `<span class="fer"><span aria-hidden="true">⚑ </span>${esc(r.txt)}</span>` : esc(r.txt))).join('<span class="sep" aria-hidden="true"> · </span><span class="sr-only">, </span>')
       : "Planos e validade";
@@ -3885,7 +3897,8 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
       return;
     }
     const act = e.target.closest("[data-agora-act]")?.dataset.agoraAct;
-    if (act === "todos") { state.quando = "agora"; state.data = null; focoPendente = ["#result-count"]; savePrefs(); render(); document.querySelector(".resultbar")?.scrollIntoView({ block: "start" }); }
+    // o bloco conta só os disponíveis: com "Todos", a lista também
+    if (act === "todos") { state.quando = "agora"; state.data = null; if (state.status === "todos") state.status = "disponiveis"; focoPendente = ["#result-count"]; savePrefs(); render(); document.querySelector(".resultbar")?.scrollIntoView({ block: "start" }); }
     else if (act === "perto") pedeLocalizacao(true); // GPS; sem ele, o lugar ou bairro salvo, ou a aba Onde
   });
   for (const el of [$("programs"), document.querySelector(".toolbar"), $("filters")]) {

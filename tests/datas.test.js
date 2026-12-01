@@ -102,3 +102,15 @@ test("resumo dos planos numa linha, que abre com um toque e fica lembrado", asyn
   await pg.waitForTimeout(300);
   assert.equal(await pg.$eval("#planos details", (d) => d.open), true, "aberto depois de recarregar");
 });
+
+test("planos: com menos de uma semana, o ritmo semanal não passa do que sobra", async () => {
+  const pg = await abrir({ data: "2027-03-05T12:00:00", prefs: { lista: "completa", planosAbertos: true } }); // último dia do Tour
+  const disp = numero(await texto(pg, "#st-disp"));
+  const resumo = await texto(pg, "#planos summary");
+  assert.match(resumo, /Tour vence hoje/);
+  const semana = Number(resumo.match(/cerca de ([\d.]+) cupons por semana/)[1].replace(/\./g, ""));
+  assert.ok(semana <= disp, `${semana} por semana com ${disp} disponíveis`);
+  const tour = (await textos(pg, "#planos .planos-corpo p")).find((t) => t.startsWith("Tour"));
+  assert.doesNotMatch(tour, /por semana/, tour);
+  assert.match(tour, /cerca de [\d.,]+ por dia/);
+});
