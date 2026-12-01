@@ -40,7 +40,7 @@ As verificações conferem relações ("o chip do feriado tem menos cupons que o
 | arquivo | o quê |
 |---|---|
 | `datas.test.js` | validade dos planos no topo (ritmo semanal limitado ao que sobra), feriados (20/11/2026), filtro Data, plano vencido, preferência antiga "Vale hoje" |
-| `mesmo-lugar.test.js` | aviso "Também em…", comparação de ofertas, sugestão de qual usar, "Ver juntos" e foco ao voltar, aviso ao marcar como usado, pares de `MESMO_LUGAR`/`OUTRO_LUGAR` (sem junção por tabela), sugestão de uso comparada com o próprio cartão, "Ver os N juntos" com o grupo inteiro |
+| `mesmo-lugar.test.js` | aviso "Também em…", comparação de ofertas, sugestão de qual usar, "Ver juntos" e foco ao voltar, aviso ao marcar como usado, pares de `MESMO_LUGAR`/`OUTRO_LUGAR` (sem junção por tabela), sugestão de uso comparada com o próprio cartão, "Ver os N juntos" com o grupo inteiro, cupom apagado com o "Ver juntos" aberto |
 | `filtros.test.js` | atalhos Pet e Kids, aviso "só Tour", categoria "To Go" do Poa no filtro "Aceita Take Away", comodidades por unidade, shopping, turno, aceita em datas comemorativas, abas do painel (setas e contadores), linha de filtros ativos (remover e foco; bairro repetido com a cidade), número das comodidades com outras marcadas, "Moinhos Open Mall" fora do Viva Open Mall, busca "constructor"/"__proto__", sem rolagem lateral no celular |
 | `perto.test.js` | ordem por distância com localização permitida, raio, localização negada, bairro salvo, sem `geo.json`; atalho "Perto" combina com filtros, busca e Favoritos (só troca a ordem), "1 km" no lugar de "1000 m" |
 | `lista.test.js` | lotes de 40 e foco do "Mostrar mais", lote mantido ao usar/favoritar, cartões reaproveitados, painéis montados ao abrir, ordem por categoria, etiqueta "Agora · até / a partir das / Encerrado hoje" (faixa de ontem de madrugada, a que termina mais tarde, "até 00:00"), "Ver todos que valem agora" sem usados, topo compacto no celular, quatro atalhos inteiros de 320 a 412 px, barra que some ao rolar para baixo e volta ao subir (nunca no computador), lista nova montada em duas etapas (ordem certa, sem duplicar), "Voltar ao topo", mesmo lugar refeito só quando muda um nome |
@@ -50,7 +50,7 @@ As verificações conferem relações ("o chip do feriado tem menos cupons que o
 | `test_sincronizar.py` | sincronização banco ↔ arquivos: sem diferença, diferença nas duas direções, cupom novo e cupom só no banco, marca com tipo errado e arquivo estragado na exportação |
 | `tamanhos.test.js` | limites de tamanho da página e dos arquivos publicados (gerados de `data/*.json`), cópia enxuta e endereço das fontes |
 | `sw.test.js` | service worker do site no Node: fontes guardadas na instalação (só o subconjunto latino), instalação sem rede para as fontes, resposta 200 que não é o arquivo não substitui o guardado, aviso de página nova repetido |
-| `test_gerar_snapshot.py` | cópia enxuta (o que sai e o que fica) e `regras.json` à parte |
+| `test_gerar_snapshot.py` | cópia enxuta (o que sai e o que fica), `regras.json` à parte e pasta de saída nova |
 | `test_geocodificar.py` | leitura de rua e número, comparação de bairro, distância, todo endereço dos dados com coordenada |
 
 ## Cuidado ao escrever testes de acessibilidade

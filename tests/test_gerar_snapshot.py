@@ -61,6 +61,16 @@ class Arquivos(unittest.TestCase):
             k = next(iter(origem))
             self.assertEqual(geo[k], [round(origem[k]["lat"], 5), round(origem[k]["lng"], 5), origem[k]["precisao"][0]])
 
+    def test_cria_a_pasta_de_saida(self):
+        # décima sexta rodada: pasta de saída que não existia dava traceback
+        with tempfile.TemporaryDirectory() as tmp:
+            banco = pathlib.Path(tmp, "cupons"); banco.mkdir()
+            (banco / "poa-em-dobro--a.json").write_text(json.dumps({"programa": "poa-em-dobro", "ordem": 1, "nome": "A"}), encoding="utf-8")
+            saida = pathlib.Path(tmp, "nova", "pasta", "snapshot.json")
+            r = subprocess.run([sys.executable, str(RAIZ / "scripts" / "gerar-snapshot.py"), str(banco), str(saida)], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertTrue(saida.exists() and (saida.parent / "regras.json").exists() and (saida.parent / "geo.json").exists())
+
 
 if __name__ == "__main__":
     unittest.main()
