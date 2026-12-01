@@ -2733,8 +2733,21 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     // lugar salvo: espera os lugares chegarem do banco antes de desistir dele
     if (state.pertoPendente.startsWith("lugar:") && !state.lugaresProntos) return;
     const p = pertoDe(state.pertoPendente);
-    if (p) state.perto = p;
     state.pertoPendente = null;
+    if (p) state.perto = p; else largaPonto();
+  }
+  // ponto de partida que deixou de existir (lugar apagado em outro aparelho, bairro sem nenhum cupom depois de uma
+  // mudança no banco): sai, e "Mais perto" volta à ordem padrão. Antes, o seletor ficava em branco com a lista ainda
+  // pelo bairro, e o lugar apagado deixava "Mais perto" sem ponto (também depois de recarregar).
+  function largaPonto() {
+    state.perto = null;
+    if (state.sort === "perto") state.sort = state.status === "usados" ? "recentes" : "app";
+    savePrefs();
+  }
+  function confereFonte() {
+    const k = state.perto?.tipo === "bairro" ? state.perto.chave : null;
+    if (!k || !state.geo || !state.cupons.length || (k.startsWith("lugar:") && !state.lugaresProntos)) return;
+    if (!refPorChave(k)) largaPonto();
   }
 
   /* "Valendo agora": até 5 cupons disponíveis que valem neste minuto. Com ponto de partida (GPS, lugar ou
@@ -2928,6 +2941,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
 
   function render() {
     aplicaPertoPendente();
+    confereFonte();
     if (state.grupo && !state.cupons.some((c) => c.id === state.grupo)) state.grupo = null; // apagado no banco: sai do "Ver juntos"
     const sels = focoPendente || descreveFoco();
     const tinhaFoco = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
@@ -3306,7 +3320,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
         .map((l) => ({ id: l.id, nome: l.nome, lat: l.lat, lng: l.lng }));
       if (!snap.metadata?.fromCache) state.lugaresProntos = true;
       // o lugar escolhido mudou de coordenada ou sumiu: atualiza o ponto de partida
-      if (state.perto?.chave?.startsWith("lugar:")) state.perto = pertoDe(state.perto.chave);
+      if (state.perto?.chave?.startsWith("lugar:")) state.perto = pertoDe(state.perto.chave) || state.perto; // apagado: confereFonte
       renderQuieto();
     }, () => { state.lugaresProntos = true; render(); });
   }
