@@ -108,3 +108,19 @@ test('"Ver os N juntos" conta o grupo inteiro, também os do mesmo programa (Spo
   assert.equal(await cartoes(pg), n);
   assert.equal(numero(await texto(pg, "#result-count")), n);
 });
+
+test('cupom apagado no banco com o "Ver juntos" dele aberto: volta à lista (não "Nada encontrado")', async () => {
+  const pg = await abrir({ prefs: { lista: "completa", status: "todos" } });
+  await busca(pg, "Spoleto");
+  const id = "tour-grande-poa--spoleto-iguatemi";
+  await pg.click(`.ticket[data-id="${id}"] [data-outros] > summary`);
+  await espera(pg, 100);
+  await pg.click(`.ticket[data-id="${id}"] [data-act="grupo"]`);
+  await espera(pg, 200);
+  await pg.evaluate((id) => { window.__docs.splice(window.__docs.findIndex((d) => d.id === id), 1); window.__snap(); }, id);
+  await espera(pg, 300);
+  assert.equal(await pg.$eval("#grupo-sair", (e) => e.hidden), true, "saiu do Ver juntos");
+  assert.ok(await cartoes(pg) > 0, "a busca Spoleto continua com os outros");
+  assert.equal(await pg.$(`.ticket[data-id="${id}"]`), null);
+  assert.deepEqual(pg.erros, []);
+});

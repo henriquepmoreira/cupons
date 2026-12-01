@@ -1569,9 +1569,8 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
       perto: state.perto && state.geo ? (a, b) => (distDe(a)?.km ?? 1e9) - (distDe(b)?.km ?? 1e9) || byApp(a, b)
         : ordemGuardada() ? ((r) => (a, b) => (r.get(a.id) ?? 1e9) - (r.get(b.id) ?? 1e9) || byApp(a, b))(ordemGuardada()) : byApp,
     }[state.sort] || byApp;
-    // Com busca, na ordem padrão, o nome do estabelecimento vem antes: "porto burger" acha 52 cupons (porto de Porto
-    // Alegre, burger das hamburguerias) e o Porto Burger era o nono. Faixas: nome igual à busca, nome com todas as
-    // palavras, com algumas, e o resto; dentro de cada faixa, a ordem de sempre.
+    // Com busca, na ordem padrão, o nome vem antes. Faixas: nome igual à busca, com todas as palavras, com algumas,
+    // e o resto; dentro de cada faixa, a ordem de sempre.
     if (words.length && (state.sort === "app" || state.sort === "recentes")) {
       const alts = alternativas(words).alts, q = nomeBase(state.q).join(" ");
       const nota = new Map(list.map((c) => {
@@ -2321,8 +2320,8 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
     if (!NO_SITE || !url || state.copiaDe === null || _buscando) return;
     _buscando = true;
     try {
-      // só o que chegou depois da última leitura deste aparelho (com 15 min de folga: as linhas da carteira usam o
-      // relógio do computador), e nunca antes da cópia; antes, cada minuto baixava tudo desde a última publicação
+      // só o que chegou depois da última leitura deste aparelho (15 min de folga: a carteira usa o relógio do
+      // computador), e nunca antes da cópia
       limitaLido(); // um lidoAte no futuro (guardado por uma versão anterior, ou de antes da referência) volta ao limite
       const folga = siteM.lidoAte ? new Date(Date.parse(siteM.lidoAte) - 15 * 60000).toISOString() : "";
       const desde = folga > (_sincAte || "") ? folga : _sincAte || "";
@@ -2911,6 +2910,7 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
 
   function render() {
     aplicaPertoPendente();
+    if (state.grupo && !state.cupons.some((c) => c.id === state.grupo)) state.grupo = null; // apagado no banco: sai do "Ver juntos"
     const sels = focoPendente || descreveFoco();
     const tinhaFoco = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
     renderHeader();

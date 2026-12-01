@@ -91,6 +91,7 @@ def main(src: str, out: str) -> None:
     if leitura.exists():
         data["leitura"] = json.loads(leitura.read_text(encoding="utf-8"))["url"]
     data["cupons"] = [enxuto(c) for c in cupons]
+    saida.parent.mkdir(parents=True, exist_ok=True)  # pasta de saída nova (antes: traceback)
     saida.write_text(compacto(data), encoding="utf-8")
     (saida.parent / "regras.json").write_text(compacto(regras), encoding="utf-8")
     geo = json.loads((RAIZ / "data" / "geo.json").read_text(encoding="utf-8"))
