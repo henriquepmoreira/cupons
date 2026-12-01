@@ -2230,7 +2230,10 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
      qualquer coisa, cada aba relê o guardado (recarregaSite) e o adota se outra aba gravou depois (seq maior);
      antes, a última aba a gravar apagava as marcas da outra. O evento "storage" traz as marcas da outra aba. */
   let _baseSite = new Map(); // favorito/usado de cada cupom na cópia aberta, antes das marcas do aparelho
-  function salvaSite() { siteM.seq++; try { localStorage.setItem(SITE_KEY, JSON.stringify(siteM)); } catch (_) {} }
+  // fila e registro sem rede por muito tempo (cada toque, uma linha): acima de 300 linhas, só a mais nova de cada campo de
+  // cada cupom (a planilha, a carteira e o script decidem por ela); as que esperam o banco (p) ficam
+  const compacta = (ls) => { if (ls.length <= 300) return ls; const m = new Map(); for (const l of ls) for (const g in GRUPOS) if (mudouG(l.antes, l.depois, g)) { const k = `${l.id}|${g}`, x = m.get(k); if (!x || l.em > x.em) m.set(k, l); } const f = new Set(m.values()); return ls.filter((l) => f.has(l) || l.p); };
+  function salvaSite() { siteM.seq++; siteM.fila = compacta(siteM.fila); siteM.log = compacta(siteM.log); try { localStorage.setItem(SITE_KEY, JSON.stringify(siteM)); } catch (_) {} }
   function recarregaSite() {
     let s = null;
     try { s = JSON.parse(localStorage.getItem(SITE_KEY) || "null"); } catch (_) {}
@@ -3344,6 +3347,8 @@ h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border
       const f = JSON.parse(localStorage.getItem(ANOTA_KEY) || "[]");
       if (Array.isArray(f)) for (const x of f) { const l = linhaDe(x); if (l && !_tirei.has(chaveL(l)) && !_paraPlanilha.some((y) => mesmaLinha(y, l))) _paraPlanilha.push({ ...l, p: x.p ? 1 : 0, t: Number(x.t) || 0 }); }
     } catch (_) {}
+    const fica = new Set(compacta(_paraPlanilha));
+    for (let i = _paraPlanilha.length - 1; i >= 0; i--) if (!fica.has(_paraPlanilha[i])) tiraAnotacao(i);
     try { localStorage.setItem(ANOTA_KEY, JSON.stringify(_paraPlanilha)); } catch (_) {}
   }
   const tiraAnotacao = (i) => { _tirei.add(chaveL(_paraPlanilha[i])); _paraPlanilha.splice(i, 1); };
