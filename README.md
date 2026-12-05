@@ -224,7 +224,7 @@ Duas gravações rolando a lista inteira, sem abrir os cupons: Canoas em Dobro �
 
 ## Pendências da fase 1 (Poa em Dobro)
 
-São 310 cupons: 280 vindos de 99 prints enviados em sete lotes, o Céu Zona Sul, achado no vídeo, e 29 já usados, vistos em prints de 17/11. Cada lote vinha antes do anterior na lista do app, então as posições ficaram: lote 7 = 1–8, lote 6 = 9–52, lote 5 = 53–98, lote 4 = 99–144, lote 3 = 145–189, lote 2 = 190–235, lote 1 = 236–280.
+São 311 cupons: 280 vindos de 99 prints enviados em sete lotes, o Céu Zona Sul, achado no vídeo, 29 já usados, vistos em prints de 17/11, e o Pila (To Go, no lugar do Cara de Mau Porto Alegre TO GO), de prints de 05/12/2026, no fim da lista (posição no app desconhecida). Cada lote vinha antes do anterior na lista do app, então as posições ficaram: lote 7 = 1–8, lote 6 = 9–52, lote 5 = 53–98, lote 4 = 99–144, lote 3 = 145–189, lote 2 = 190–235, lote 1 = 236–280.
 
 - **Di Toni:** já foi usado (sem data). A oferta veio dos prints de 17/11: um item selecionado, igual ou de menor valor.
 - **Lacunas resolvidas:** em treze pontos o print terminava num anúncio. Os vídeos de detalhe abriram os cupons um a um, na ordem da lista, e nenhum ficou de fora nesses pontos (o único cupom novo, o Céu Zona Sul, apareceu em outro lugar):

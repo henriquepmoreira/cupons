@@ -3013,5 +3013,10 @@
 "lat": -30.038593,
 "lng": -51.226189,
 "precisao": "rua"
+},
+"Viaduto Otavio Rocha, Nº 795|Centro Histórico|Porto Alegre": {
+"lat": -30.02859,
+"lng": -51.228121,
+"precisao": "rua"
 }
 }
