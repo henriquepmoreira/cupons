@@ -54,6 +54,11 @@
 "lng": -51.161712,
 "precisao": "rua"
 },
+"Av. Ecoville, Nº 511|Sarandi|Porto Alegre": {
+"lat": -30.004604,
+"lng": -51.12265,
+"precisao": "rua"
+},
 "Av. Farroupilha Nº 3989|Marechal Rondon|Canoas": {
 "lat": -29.90735,
 "lng": -51.164784,
@@ -1229,6 +1234,11 @@
 "lng": -51.211922,
 "precisao": "endereco"
 },
+"Avenida Venâncio Aires, Nº 946|Farroupilha|Porto Alegre": {
+"lat": -30.038228,
+"lng": -51.211501,
+"precisao": "endereco"
+},
 "Avenida Victor Barreto Nº 2288, Predio 5 Universidade LaSalle|Centro|Canoas": {
 "lat": -29.917144,
 "lng": -51.181168,
@@ -1262,6 +1272,11 @@
 "Avenida Wenceslau Escobar, Nº 2163|Cristal|Porto Alegre": {
 "lat": -30.098709,
 "lng": -51.248357,
+"precisao": "rua"
+},
+"Avenida Wenceslau Escobar, Nº 2933|Tristeza|Porto Alegre": {
+"lat": -30.098867,
+"lng": -51.248269,
 "precisao": "rua"
 },
 "Avenida Wenceslau Escobar, Nº 2966|Cristal|Porto Alegre": {
@@ -2633,6 +2648,11 @@
 "lat": -30.105771,
 "lng": -51.257876,
 "precisao": "endereco"
+},
+"Rua Sargento Nicolau Dias de Farias, Nº 335|Tristeza|Porto Alegre": {
+"lat": -30.109392,
+"lng": -51.256313,
+"precisao": "rua"
 },
 "Rua Sarmento Leite Nº 929, Loja|Centro Histórico|Porto Alegre": {
 "lat": -30.032018,
