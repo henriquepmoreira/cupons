@@ -48,7 +48,7 @@ test('categoria "To Go" do Poa entra em "Aceita Take Away" (filtro, chip e cart�
   const sel = `.ticket[data-id="${togo[0]}"]`;
   await pg.click(`${sel} details.det:not([data-outros]) > summary`);
   await espera(pg, 200);
-  assert.match(await texto(pg, `${sel} .det-body`), /Aceita Take Away/);
+  assert.match(await texto(pg, `${sel} details.det:not([data-outros]) .det-body`), /Aceita Take Away/);
 });
 
 test("sem rolagem lateral no celular, com e sem Filtros aberto", async () => {
@@ -61,7 +61,8 @@ test("sem rolagem lateral no celular, com e sem Filtros aberto", async () => {
 });
 
 test("comodidades por unidade: o filtro vale se alguma unidade tem, e os detalhes mostram cada uma", async () => {
-  const pg = await abrir();
+  // o teste é das unidades, não da marca: o cupom fica disponível mesmo depois de usado de verdade
+  const pg = await abrir({ ajustar: (docs) => { Object.assign(docs.find((d) => d.id === "tour-grande-poa--coccaderia"), { usado: false, usadoEm: null }); } });
   await pg.fill("#q", "coccaderia");
   await pg.waitForTimeout(200);
   const card = '.ticket[data-id="tour-grande-poa--coccaderia"]';
